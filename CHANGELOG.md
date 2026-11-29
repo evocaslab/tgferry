@@ -11,6 +11,9 @@ versioning: [SemVer](https://semver.org/).
   once; a panic shows as an internal error ("see the log file", where it happened, never its message); the session
   lines (saved after login or removed at the next start, removed on logout, removed at start when "stay logged in"
   is off) and what the "stay logged in" choice means when the settings are saved. New activity kind `app`.
+- Windows build: the exe's version info names the publisher and the copyright (`bundle.publisher`,
+  `bundle.copyright`); the README says how to check a release's provenance and that an antivirus may flag the new
+  unsigned exe.
 
 ## [0.2.5] - 2026-11-29
 
