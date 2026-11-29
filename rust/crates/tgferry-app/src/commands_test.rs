@@ -793,3 +793,101 @@ fn credentials_are_saved_and_never_returned() {
         ErrorCode::Invalid
     );
 }
+
+#[test]
+fn a_forward_the_chat_refuses_becomes_a_copy_and_the_activity_says_so_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Chat 1 is not marked protected, so the plan forwards; the account refuses at run time.
+    let factory: crate::session::Factory = Box::new(|_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        fake.forward_refused.insert(1);
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    log_in(&app);
+    start(&app, 1, 5, &["photo"]);
+    app.wait_idle();
+    let status = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&status, "forwarded"), field(&status, "reuploaded")),
+        (json!(0), json!(3))
+    );
+    let page = call(&app, "activity", json!({"since": 0}));
+    let told = texts_of(&page)
+        .iter()
+        .filter(|(text, _)| text == "activity.transfer.copy_instead")
+        .count();
+    assert_eq!(told, 1);
+    assert!(has(&page, "activity.transfer.copy_instead", "progress"));
+}
+
+#[test]
+fn a_panic_shows_as_an_internal_error_without_its_message() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    app.install_panic_note();
+    let crashed = std::thread::spawn(|| panic!("secret text 12345")).join();
+    assert!(crashed.is_err());
+    let page = call(&app, "activity", json!({"since": 0}));
+    let events = page["events"].as_array().cloned().unwrap_or_default();
+    let panic = events
+        .iter()
+        .find(|e| e["text"] == "activity.panic")
+        .expect("panic event");
+    assert_eq!(
+        (
+            panic["phase"].clone(),
+            panic["kind"].clone(),
+            panic["code"].clone()
+        ),
+        (json!("error"), json!("app"), json!("internal"))
+    );
+    assert!(
+        panic["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("commands_test.rs"))
+    );
+    assert!(!page.to_string().contains("secret text"));
+}
+
+#[test]
+fn the_activity_says_where_the_login_session_goes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    // A real-mode app over the fake account: the session file rules apply.
+    let real = || {
+        App::with_factory(
+            paths.clone(),
+            crate::session::demo_factory(),
+            false,
+            Duration::ZERO,
+        )
+    };
+    let app = real();
+    log_in(&app);
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.session.saved", "ok"));
+
+    call(&app, "settings_save", json!({"stay_logged_in": false}));
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.settings.stay_off", "ok"));
+
+    std::fs::create_dir_all(paths.data.join("sessions")).expect("sessions folder");
+    std::fs::write(paths.session_file(), b"x").expect("fake session");
+    call(&app, "logout", Value::Null);
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.session.removed", "ok"));
+
+    log_in(&app);
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.session.not_kept", "ok"));
+
+    std::fs::write(paths.session_file(), b"x").expect("fake session");
+    let next_start = real();
+    let page = call(&next_start, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.session.forgotten", "ok"));
+
+    call(&app, "settings_save", json!({"stay_logged_in": true}));
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.settings.stay_on", "ok"));
+}

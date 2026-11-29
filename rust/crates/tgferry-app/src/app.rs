@@ -466,7 +466,14 @@ impl App {
             return;
         }
         match std::fs::remove_file(paths.session_file()) {
-            Ok(()) => tracing::info!("stay logged in is off: the saved session was removed"),
+            Ok(()) => {
+                tracing::info!("stay logged in is off: the saved session was removed");
+                self.single(Note::new(
+                    ActivityKind::Login,
+                    ActivityPhase::Ok,
+                    "activity.session.forgotten",
+                ));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => tracing::warn!(error = %e, "the saved session could not be removed"),
         }
@@ -553,6 +560,33 @@ impl App {
         if let Ok(mut log) = self.inner.activity.lock() {
             log.record(op, note, activity::now_ms());
         }
+    }
+
+    /// Record `note` as an operation of its own.
+    fn single(&self, note: Note) {
+        if let Ok(mut log) = self.inner.activity.lock() {
+            log.single(note, activity::now_ms());
+        }
+    }
+
+    /// Show a panic of any thread in the activity as an internal error (the log file keeps the details). Chains to
+    /// the hook set before (the log file's), so call it after `init_logging`. The hook holds the app weakly and never
+    /// waits for the activity lock: a panic while it is held loses the line, never hangs.
+    pub fn install_panic_note(&self) {
+        let inner = Arc::downgrade(&self.inner);
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            previous(info);
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
+            if let Ok(mut log) = inner.activity.try_lock() {
+                let location = info
+                    .location()
+                    .map(|l| format!("{}:{}", l.file(), l.line()));
+                log.single(activity::panic_note(location), activity::now_ms());
+            }
+        }));
     }
 
     /// Start a new operation with `note`; its id.
@@ -712,6 +746,19 @@ impl App {
         self.account()
     }
 
+    /// The login state after a code or password; once logged in (not in demo mode), the activity says whether the
+    /// session stays saved on this computer.
+    fn after_login_step(&self) -> Result<AccountStatus, ApiError> {
+        let status = self.account()?;
+        if status.state == LoginState::LoggedIn && !self.inner.demo {
+            // A config that cannot be read keeps the default, as at the start.
+            let kept = config::load_config(&self.inner.paths.config_file())
+                .map_or(true, |c| c.stay_logged_in);
+            self.single(activity::session_after_login(kept));
+        }
+        Ok(status)
+    }
+
     /// Send the login code.
     pub fn login_code(&self, input: &LoginSecret) -> Result<AccountStatus, ApiError> {
         self.with_session(|s| {
@@ -720,7 +767,7 @@ impl App {
                 .map(drop)
                 .map_err(|e| telegram(&e))
         })?;
-        self.account()
+        self.after_login_step()
     }
 
     /// Send the 2FA password.
@@ -731,7 +778,7 @@ impl App {
                 .map(drop)
                 .map_err(|e| telegram(&e))
         })?;
-        self.account()
+        self.after_login_step()
     }
 
     /// End the session: Telegram is told, the session file is gone, the next start asks for the code again.
@@ -752,7 +799,11 @@ impl App {
         self.set_connection(ConnectionState::NotConnected, None);
         if !self.inner.demo {
             match std::fs::remove_file(self.inner.paths.session_file()) {
-                Ok(()) => {}
+                Ok(()) => self.single(Note::new(
+                    ActivityKind::Login,
+                    ActivityPhase::Ok,
+                    "activity.session.removed",
+                )),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(files(&e)),
             }
@@ -1105,6 +1156,7 @@ impl App {
         let delay = self.inner.item_delay;
         let started_at = unix_now();
         let mut failed_seen = 0;
+        let mut copy_told = false;
         let (outcome, progress) = transfer::run(
             &job,
             account,
@@ -1113,6 +1165,10 @@ impl App {
             &self.inner.control,
             &mut |p| {
                 self.note_new_failure(p, &mut failed_seen);
+                if p.forward_restricted && !copy_told {
+                    copy_told = true;
+                    self.note(op, activity::copy_instead());
+                }
                 self.set_status(from_progress(TransferState::Running, p, &ctx));
                 std::thread::sleep(delay);
             },

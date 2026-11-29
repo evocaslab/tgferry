@@ -3,4 +3,4 @@
 /**
  * What an activity event is about.
  */
-export type ActivityKind = "connect" | "login" | "chats" | "preview" | "transfer" | "item" | "report" | "delete" | "settings";
+export type ActivityKind = "connect" | "login" | "chats" | "preview" | "transfer" | "item" | "report" | "delete" | "settings" | "app";

@@ -128,6 +128,7 @@ fn a_refused_forward_falls_back_to_a_copy_and_is_remembered() {
     }
     let (_, p) = go(&mut a, &plan, &mut MemoryStore::default()).expect("run");
     assert_eq!((p.forwarded, p.reuploaded), (0, 2));
+    assert!(p.forward_restricted);
     assert!(a.sent.iter().all(|s| matches!(s, Sent::Copied { .. })));
 }
 
