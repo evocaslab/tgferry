@@ -563,6 +563,8 @@ pub enum ActivityKind {
     Delete,
     /// Saving keys or settings.
     Settings,
+    /// The app itself (an internal error).
+    App,
 }
 
 /// Where an operation stands. `start`, `progress` and `retry` keep it open; `ok`, `error` and `cancel` end it.

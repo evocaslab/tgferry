@@ -29,6 +29,7 @@ fn main() {
     let _ = paths.ensure();
     let _guard = init_logging(&paths.logs);
     let app = App::new(paths, demo);
+    app.install_panic_note();
     let result = tauri::Builder::default()
         .manage(app)
         .invoke_handler(tauri::generate_handler![call])

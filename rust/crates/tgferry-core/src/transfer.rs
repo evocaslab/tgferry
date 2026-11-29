@@ -67,6 +67,10 @@ pub struct Progress {
     /// `restricted`, `unsupported`). The app shows it; not part of the JSON summary.
     #[serde(skip)]
     pub last_failure: Option<(MessageId, &'static str)>,
+    /// The source chat refused a forward (it restricts saving content): this run copies from then on. The app shows
+    /// it once; not part of the JSON summary.
+    #[serde(skip)]
+    pub forward_restricted: bool,
 }
 
 /// How a run ended.
@@ -138,7 +142,6 @@ pub fn run(
         total: job.plan.entries.len(),
         ..Progress::default()
     };
-    let mut restricted = false;
     let mut since_save = 0_usize;
 
     for entry in &job.plan.entries {
@@ -159,7 +162,13 @@ pub fn run(
             on_progress(&progress);
             continue;
         }
-        let result = copy_one(entry, job, account, sleeper, &mut restricted);
+        let result = copy_one(
+            entry,
+            job,
+            account,
+            sleeper,
+            &mut progress.forward_restricted,
+        );
         match result {
             Ok(used) => {
                 for m in &entry.items {

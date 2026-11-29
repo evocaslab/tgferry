@@ -31,6 +31,10 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.login.password_needed",
     "activity.logout",
     "activity.logout.ok",
+    "activity.session.saved",
+    "activity.session.not_kept",
+    "activity.session.removed",
+    "activity.session.forgotten",
     "activity.chats.fetch",
     "activity.chats.ok",
     "activity.preview.fetch",
@@ -52,6 +56,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.transfer.reset",
     "activity.transfer.reset_ok",
     "activity.transfer.failed",
+    "activity.transfer.copy_instead",
     "activity.item.failed",
     "activity.retry.flood",
     "activity.retry.temporary",
@@ -61,7 +66,10 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.delete.ok",
     "activity.credentials.save",
     "activity.settings.save",
+    "activity.settings.stay_on",
+    "activity.settings.stay_off",
     "activity.saved",
+    "activity.panic",
     "activity.failed",
 ];
 
@@ -180,6 +188,16 @@ fn login_step(v: &serde_json::Value) -> (&'static str, Vec<String>) {
     }
 }
 
+/// After the settings are saved: what "stay logged in" now means for the saved session.
+fn stay_choice(v: &serde_json::Value) -> (&'static str, Vec<String>) {
+    let text = if v.get("stay_logged_in").and_then(serde_json::Value::as_bool) == Some(false) {
+        "activity.settings.stay_off"
+    } else {
+        "activity.settings.stay_on"
+    };
+    (text, Vec::new())
+}
+
 /// The activity lines of a command; `None` for the reads the UI polls or loads at start (they are not news).
 #[must_use]
 pub fn for_command(name: &str) -> Option<CommandNotes> {
@@ -191,11 +209,7 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
             "activity.credentials.save",
             Plain("activity.saved"),
         ),
-        "settings_save" => (
-            K::Settings,
-            "activity.settings.save",
-            Plain("activity.saved"),
-        ),
+        "settings_save" => (K::Settings, "activity.settings.save", From(stay_choice)),
         "login_phone" => (
             K::Login,
             "activity.login.code_request",
@@ -309,6 +323,38 @@ pub fn item_failed(message: i32, reason: &str) -> Note {
             "activity.item.failed",
         )
         .args([message])
+    }
+}
+
+/// The source chat refused a forward: the transfer copies (download and send) from now on.
+#[must_use]
+pub const fn copy_instead() -> Note {
+    Note::new(
+        ActivityKind::Transfer,
+        ActivityPhase::Progress,
+        "activity.transfer.copy_instead",
+    )
+}
+
+/// After a login: whether the session stays saved on this computer (`kept`) or goes at the next start.
+#[must_use]
+pub const fn session_after_login(kept: bool) -> Note {
+    let text = if kept {
+        "activity.session.saved"
+    } else {
+        "activity.session.not_kept"
+    };
+    Note::new(ActivityKind::Login, ActivityPhase::Ok, text)
+}
+
+/// A panic caught by the hook: a plain line, and where it happened as the detail (never the panic's message, which
+/// may hold data).
+#[must_use]
+pub fn panic_note(location: Option<String>) -> Note {
+    Note {
+        detail: location,
+        code: Some(ErrorCode::Internal),
+        ..Note::new(ActivityKind::App, ActivityPhase::Error, "activity.panic")
     }
 }
 

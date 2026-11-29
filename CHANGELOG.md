@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Activity panel: a transfer that switches from forwarding to copying because the chat forbids forwarding says so
+  once; a panic shows as an internal error ("see the log file", where it happened, never its message); the session
+  lines (saved after login or removed at the next start, removed on logout, removed at start when "stay logged in"
+  is off) and what the "stay logged in" choice means when the settings are saved. New activity kind `app`.
+
 ## [0.2.5] - 2026-11-29
 
 ### Changed
