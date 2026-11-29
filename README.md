@@ -26,7 +26,9 @@ No installer: download the archive for your system, check the `.sha256`, unpack,
 - Linux: `tgferry-<version>-linux-x86_64.tar.gz`, run `./tgferry`. Needs WebKitGTK 4.1
   (`libwebkit2gtk-4.1-0`, in current Ubuntu and Debian).
 - The builds are **unsigned**: Windows SmartScreen shows "Windows protected your PC" on the first start; choose
-  "More info", then "Run anyway". Check the `.sha256` first.
+  "More info", then "Run anyway". Check the `.sha256` first, and on a public release the build provenance:
+  `gh attestation verify <archive> --repo evocaslab/tgferry`. A new unsigned exe can also be flagged by an antivirus
+  (ESET did, 2026-11-29) until it has a reputation; the Linux archive is the alternative meanwhile.
 
 Build them yourself: `just app-install && just app-bundle` (native, needs `cargo tauri` and, on Linux, the Tauri system
 libraries) or `just app-bundle-docker` (Linux archive built from `docker/Dockerfile.bundle`, no sudo, only Docker with BuildKit; layers and cargo caches are reused, so a source-only rebuild is fast). The result is in
