@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-11-29
+
 ### Added
 
 - Activity panel: a transfer that switches from forwarding to copying because the chat forbids forwarding says so
