@@ -1,0 +1,9 @@
+# pnpm 11 fails the install on a dependency with an unreviewed build script. esbuild's postinstall only verifies the
+# binary that the platform package already ships, so it stays off.
+allowBuilds:
+  esbuild: false
+
+# Dev-only chain @vue/test-utils > js-beautify: patched glob and minimatch (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249).
+overrides:
+  glob: ">=14.0.2"
+  minimatch: ">=11.0.1"

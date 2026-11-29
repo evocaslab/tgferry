@@ -1,0 +1,84 @@
+[workspace]
+resolver = "3"
+members = ["crates/tgferry-core", "crates/tgferry-cli", "crates/tgferry-app"]
+
+[workspace.package]
+version = "0.2.5"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Versions: caret ranges, Cargo.lock pins the build (exact pins are a follow-up once the dependency set settles).
+[workspace.dependencies]
+tgferry-core = { path = "crates/tgferry-core" }
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "2.2.0"
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
+ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
+tempfile = "3"
+rpassword = "7"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+missing_crate_level_docs = "warn"
+
+# Groups on, restriction lints one by one (HQ practices: rust-service-tooling.md). Suppress only with
+# #[expect(lint, reason = "...")].
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+expect_used = "warn"
+panic = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+string_slice = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+unwrap_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
+exit = "warn"
+format_push_string = "warn"
+get_unwrap = "warn"
+let_underscore_must_use = "warn"
+mem_forget = "warn"
+str_to_string = "warn"
+multiple_crate_versions = "allow" # cargo: duplicates are deny.toml's job
+missing_errors_doc = "allow" # pedantic: the error enum documents the failures
+missing_const_for_fn = "allow" # nursery: const on every small fn is churn
+option_if_let_else = "allow" # nursery: map_or_else chains read worse
+redundant_pub_crate = "allow" # nursery: pub(crate) says the intent
+significant_drop_tightening = "allow" # nursery: false positives
+too_long_first_doc_paragraph = "allow" # nursery: first paragraph is a full sentence
+
+[profile.release]
+overflow-checks = true
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

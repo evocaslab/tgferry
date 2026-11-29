@@ -1,0 +1,108 @@
+// The query layer: one typed function per backend command. Screens import from here, never from the transport.
+import type {
+  AboutInfo,
+  AccountStatus,
+  ActivityPage,
+  ChatSearchResult,
+  CredentialsInfo,
+  ContentType,
+  DeleteInfo,
+  DeleteResult,
+  Lang,
+  PlanList,
+  PreviewInfo,
+  PreviewRequest,
+  ReportSaved,
+  SettingsInfo,
+  TransferStatus,
+} from "../generated";
+import { call } from "../transport";
+
+export const about = (): Promise<AboutInfo> => call("about");
+export const texts = async (lang: Lang): Promise<Record<string, string>> => (await call("texts", { lang })).entries;
+export const guide = async (lang: Lang): Promise<string> => (await call("guide", { lang })).markdown;
+export const credentials = (): Promise<CredentialsInfo> => call("credentials");
+export const saveCredentials = (apiId: number, apiHash: string): Promise<CredentialsInfo> =>
+  call("credentials_save", { api_id: apiId, api_hash: apiHash });
+export const account = (): Promise<AccountStatus> => call("account");
+export const loginPhone = (phone: string): Promise<AccountStatus> => call("login_phone", { phone });
+export const loginCode = (secret: string): Promise<AccountStatus> => call("login_code", { secret });
+export const loginPassword = (secret: string): Promise<AccountStatus> => call("login_password", { secret });
+export const logout = (): Promise<AccountStatus> => call("logout");
+export const settings = (): Promise<SettingsInfo> => call("settings");
+export const saveSettings = (stayLoggedIn: boolean): Promise<SettingsInfo> =>
+  call("settings_save", { stay_logged_in: stayLoggedIn });
+/**
+ * One picker answer: recent chats for an empty query, else a bounded search (the backend caches and limits it). `all`
+ * lists every dialog of the account first (slower, kept a while), so an old chat such as a deleted account is found.
+ */
+export const chatSearch = (query: string, all = false): Promise<ChatSearchResult> =>
+  call("chat_search", all ? { query, all } : { query });
+export const deletePreview = (): Promise<DeleteInfo> => call("delete_preview");
+export const deleteRun = (confirmCount: number): Promise<DeleteResult> =>
+  call("delete_run", { confirm_count: confirmCount });
+/**
+ * The optional limits of a transfer as the screen's fields give them (all text): the dates `YYYY-MM-DD` (UTC), the
+ * most messages and the most megabytes. An empty or invalid field is no limit on that side.
+ */
+export interface TransferLimits {
+  since: string;
+  until: string;
+  maxMessages?: string;
+  maxMegabytes?: string;
+}
+const BYTES_PER_MB = 1024 * 1024;
+const MAX_MESSAGES = 4_294_967_295;
+/** A positive number from field text, or undefined (empty, zero, negative, not a number). */
+function positive(text: string | undefined): number | undefined {
+  const n = Number((text ?? "").trim());
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+/** The request fields of the limits; exported for its test. */
+export function limitFields(l: TransferLimits): Pick<PreviewRequest, "since" | "until" | "max_messages" | "max_bytes"> {
+  const messages = positive(l.maxMessages);
+  const megabytes = positive(l.maxMegabytes);
+  return {
+    ...(l.since ? { since: l.since } : {}),
+    ...(l.until ? { until: l.until } : {}),
+    ...(messages === undefined ? {} : { max_messages: Math.min(Math.floor(messages) || 1, MAX_MESSAGES) }),
+    ...(megabytes === undefined ? {} : { max_bytes: Math.max(1, Math.round(megabytes * BYTES_PER_MB)) }),
+  };
+}
+const NO_LIMITS: TransferLimits = { since: "", until: "" };
+/** The destination, once it is picked (the preview then counts the files already there). */
+const toField = (to: number | undefined): { to?: number } => (to === undefined ? {} : { to });
+export const preview = (
+  from: number,
+  kinds: ContentType[],
+  copyWithoutLabel: boolean,
+  limits: TransferLimits = NO_LIMITS,
+  to?: number,
+): Promise<PreviewInfo> =>
+  call("preview", { from, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits), ...toField(to) });
+/** The plan as one line per unit, for the same selection (and destination) as the preview. */
+export const planList = (
+  from: number,
+  kinds: ContentType[],
+  copyWithoutLabel: boolean,
+  limits: TransferLimits = NO_LIMITS,
+  to?: number,
+): Promise<PlanList> =>
+  call("plan_list", { from, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits), ...toField(to) });
+/** Save the report of the last ended transfer as `<fileName>` (.json or .csv) in the app's reports folder. */
+export const reportSave = (fileName: string): Promise<ReportSaved> => call("report_save", { file_name: fileName });
+export const transferStart = (
+  from: number,
+  to: number,
+  kinds: ContentType[],
+  copyWithoutLabel: boolean,
+  limits: TransferLimits = NO_LIMITS,
+): Promise<TransferStatus> =>
+  call("transfer_start", { from, to, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits) });
+export const transferPause = (): Promise<TransferStatus> => call("transfer_pause");
+export const transferResume = (): Promise<TransferStatus> => call("transfer_resume");
+export const transferReset = (): Promise<TransferStatus> => call("transfer_reset");
+export const transferStatus = (): Promise<TransferStatus> => call("transfer_status");
+/** The activity events after `since` (0 for all kept), with the link state; the status bar polls it. */
+export const activity = (since: number): Promise<ActivityPage> => call("activity", { since });
+export { toApiError } from "../transport";

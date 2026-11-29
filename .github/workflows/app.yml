@@ -1,0 +1,353 @@
+# The app gate and the portable archives (Linux, Windows). The archives are workflow artifacts named
+# tgferry-<version>-<os>-<arch>.{tar.gz,zip} (+ .sha256); a v* tag also attaches them to a GitHub release.
+# Nothing is signed (README "Portable download"). No private dependency and no secret: only the default GITHUB_TOKEN.
+#
+# Runners: a public repository runs every job on GitHub-hosted runners (a fork's pull request must never reach a
+# self-hosted machine; public repositories get the hosted minutes free). Only while the repository is private, a job
+# that runs on a push, a pull request or a tag runs on the HQ self-hosted runner when the repository variable RUNNER is
+# set (`["self-hosted","hq-ci"]`), else on ubuntu-latest (HQ practices/github-actions-runners.md). The runner image has
+# the toolchains and the Tauri Linux libraries (WebKitGTK 4.1), so the Linux archive builds natively there; it has no
+# sudo, no Docker and no `gh` (.github/actions/gh-cli gives its path as the output `bin`).
+# Caches: a v* tag run restores no cache (rust-cache lookup-only) and the pnpm store is never cached, so a release is
+# built from a clean state (zizmor cache-poisoning).
+# Only two jobs need GitHub-hosted runners:
+#   bundle-windows  v* tags, and dispatch with `windows: true`; best effort (continue-on-error) while the organization
+#                   has no hosted minutes: a release without the Windows archive still publishes the Linux one
+#   docker-check    dispatch with `docker: true` only (it needs Docker; locally: `just app-bundle-docker-check`)
+#
+# Releases happen on their own (job auto-release): a green push to main that changed the app since the last v* tag
+# bumps the patch version and the CHANGELOG (scripts/app-release.sh bump), commits "Release X.Y.Z" as
+# github-actions[bot], pushes it with the tag vX.Y.Z, then starts this workflow on that tag (workflow_dispatch: a tag
+# pushed with GITHUB_TOKEN starts no workflow by itself). The tag run builds the archives again under the new version
+# and the job release publishes them with a .sha256 each. A hand-pushed v* tag still works the same way. No loop: a
+# GITHUB_TOKEN push starts no run, and auto-release also skips bot and release commits.
+name: app
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Also build the Windows archive (GitHub-hosted, 2x minutes)
+        type: boolean
+        default: false
+      docker:
+        description: Also run the docker/Dockerfile.bundle smoke check (GitHub-hosted)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  # A newer push replaces an older run; a release (v* tag) always runs to the end.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  # fmt, clippy, tests, generated types, UI checks: every push, tag, pull request and dispatch.
+  gate:
+    runs-on: ${{ github.event.repository.private && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust
+          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
+        with:
+          tool: just
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+          package_json_file: app/ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the UI packages
+        run: just app-install
+      - name: Gate (fmt, clippy, tests, generated types, UI checks)
+        run: just q-check
+
+  # The Linux archive: pushes to main (`just app-fetch-linux` reads it), v* tags and dispatch.
+  bundle-linux:
+    needs: gate
+    if: >-
+      startsWith(github.ref, 'refs/tags/v')
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.event.repository.private && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The self-hosted runner image has these already (and no sudo).
+      - name: Linux libraries for the window (WebKitGTK 4.1)
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev patchelf xdg-utils
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            rust
+            app/src-tauri
+          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
+        with:
+          tool: just,tauri-cli@2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+          package_json_file: app/ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the UI packages
+        run: just app-install
+      - name: Tauri shell (clippy, tests)
+        run: just app-shell-check
+      - name: Portable archive
+        run: just app-bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tgferry-${{ runner.os }}-${{ runner.arch }}
+          path: dist/tgferry-*
+          if-no-files-found: error
+          # Every push to main keeps its archive under this stable name (`just app-fetch-linux` downloads it without a
+          # tag); a v* tag also attaches it to a release, which does not expire.
+          retention-days: 14
+
+  # The Windows archive (GitHub-hosted: no Windows self-hosted runner): v* tags, and dispatch with `windows: true`.
+  bundle-windows:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.windows
+    runs-on: windows-latest
+    # Best effort while the organization has no hosted minutes: a refused or failed job does not fail the run, and the
+    # release publishes whatever archives exist (the Linux one is required).
+    continue-on-error: true
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            rust
+            app/src-tauri
+          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
+        with:
+          tool: just,tauri-cli@2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+          package_json_file: app/ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the UI packages
+        run: just app-install
+      - name: Gate on Windows
+        run: just q-check
+      - name: Tauri shell (clippy, tests)
+        run: just app-shell-check
+      - name: Portable archive
+        run: just app-bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tgferry-${{ runner.os }}-${{ runner.arch }}
+          path: dist/tgferry-*
+          if-no-files-found: error
+          retention-days: 14
+
+  # Smoke test of docker/Dockerfile.bundle (base and toolchain stages), on request only: it needs Docker, which the
+  # self-hosted runner has not. Locally: `just app-bundle-docker-check`.
+  docker-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build up to the toolchain stage and check the tools
+        run: scripts/app-bundle-docker.sh --check
+
+  # After a green push to main: bump, tag and start the tag run (see the header). Only a push event on main, never a
+  # commit by the bot or a "Release X.Y.Z" commit, and only when the app changed since the last v* tag.
+  auto-release:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && github.actor != 'github-actions[bot]'
+      && !startsWith(github.event.head_commit.message, 'Release ')
+    needs: [gate, bundle-linux]
+    runs-on: ${{ github.event.repository.private && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the release commit and the tag
+      actions: write # start this workflow on the new tag
+    concurrency:
+      group: auto-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/gh-cli # zizmor: ignore[self-repository] the ./ form works on every runner version
+        id: gh
+      - name: Decide whether to release
+        id: decide
+        env:
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # persist-credentials is off, so a private repository needs the token for this fetch (as for the push below).
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            fetch --quiet --tags origin main
+          # A newer push to main has its own run, which releases (or not) instead of this one.
+          if [ "$(git rev-parse origin/main)" != "$SHA" ]; then
+            echo "::notice::main moved past $SHA: the newer run decides the release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+          # What the archives are built from: the Rust code, the app, the texts, the guides and the bundle script.
+          if [ -n "$last" ] && git diff --quiet "$last" "$SHA" -- rust app assets docs/GUIDE.md docs/GUIDE.en.md \
+            scripts/app-bundle.sh; then
+            echo "::notice::No app change since $last: no release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+      - name: Bump the version and the CHANGELOG, commit, tag, push
+        id: bump
+        if: steps.decide.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="$(scripts/app-release.sh bump)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add CHANGELOG.md rust/Cargo.toml rust/Cargo.lock app/src-tauri/Cargo.toml app/ui/package.json
+          git commit --quiet -m "Release $version" -m "Automatic patch release by the app workflow (job auto-release)."
+          git tag -a "v$version" -m "v$version"
+          # One atomic push: the commit lands on main and the tag exists, or neither (main moved: the next run releases).
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push --atomic "https://github.com/$REPO.git" HEAD:refs/heads/main "refs/tags/v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Start the release run on the tag
+        if: steps.decide.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          GH_BIN: ${{ steps.gh.outputs.bin }}
+        run: '"$GH_BIN" workflow run app.yml --ref "$TAG"'
+
+  # On a v* tag: publish the archives. The Linux archive is required; the Windows one is attached when its best-effort
+  # job produced it.
+  release:
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      && needs.bundle-linux.result == 'success'
+    needs: [bundle-linux, bundle-windows]
+    runs-on: ${{ github.event.repository.private && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+      id-token: write # attestation: the OIDC token for Sigstore
+      attestations: write # attestation: store it on the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/gh-cli # zizmor: ignore[self-repository] the ./ form works on every runner version
+        id: gh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tgferry-*
+          path: dist
+          merge-multiple: true
+      - name: Check the archives and their .sha256 files
+        run: |
+          set -euo pipefail
+          cd dist
+          n=0
+          for f in tgferry-*.tar.gz tgferry-*.zip; do
+            [ -e "$f" ] || continue
+            [ -f "$f.sha256" ] || { echo "missing $f.sha256" >&2; exit 1; }
+            sha256sum -c "$f.sha256"
+            n=$((n + 1))
+          done
+          ls tgferry-*-linux-x86_64.tar.gz >/dev/null
+          if ! ls tgferry-*-windows-x86_64.zip >/dev/null 2>&1; then
+            echo "::warning::No Windows archive (the best-effort Windows job did not produce one): Linux only."
+          fi
+          echo "$n archives checked"
+      # Build provenance (SLSA, Sigstore) per archive; check with `gh attestation verify <file> --repo <owner/repo>`.
+      # GitHub offers attestations for public repositories (private ones need GitHub Enterprise Cloud), so a private
+      # repository skips this step with a notice instead of failing the release.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: |
+            dist/tgferry-*.tar.gz
+            dist/tgferry-*.zip
+      - name: Attestation skipped (private repository)
+        if: ${{ github.event.repository.private }}
+        run: |
+          echo "::notice::No build provenance attestation: GitHub offers them on public repositories only (or GitHub Enterprise Cloud)."
+      - name: Create the release and attach the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          GH_BIN: ${{ steps.gh.outputs.bin }}
+        run: |
+          set -euo pipefail
+          # Notes: the version's CHANGELOG section, else GitHub's generated notes.
+          scripts/app-release.sh notes "$TAG" > notes.md
+          if grep -q '[^[:space:]]' notes.md; then
+            notes=(--notes-file notes.md)
+          else
+            notes=(--generate-notes)
+          fi
+          if "$GH_BIN" release view "$TAG" >/dev/null 2>&1; then
+            "$GH_BIN" release upload "$TAG" dist/tgferry-* --clobber
+          else
+            "$GH_BIN" release create "$TAG" --title "$TAG" --verify-tag "${notes[@]}" dist/tgferry-*
+          fi

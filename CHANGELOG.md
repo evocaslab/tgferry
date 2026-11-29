@@ -1,0 +1,184 @@
+# Changelog
+
+All notable changes to this project are recorded here. Format: [Keep a Changelog](https://keepachangelog.com/),
+versioning: [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+## [0.2.5] - 2026-11-29
+
+### Changed
+
+- Renamed to **tgferry** (formerly `tg-media-move`): crates `tgferry-core`, `tgferry-cli`, `tgferry-app`; the window's
+  binary `tgferry`, the command line `tgferry-cli`; archives `tgferry-<version>-<os>-<arch>`; environment variables
+  `TGFERRY_HOME`, `TGFERRY_DEMO`, `TGFERRY_LOG`; app id `dev.evocaslab.tgferry`. The app moves the folders of the old
+  name to the new ones once, so a saved session and the transfer state survive. New mark (a ferry carrying a message),
+  brand kit (`brand/brand.yaml`, `docs/brand.md`) and the decision record `docs/decisions/D-261129-name-tgferry.md`.
+- Dependabot: TypeScript majors are ignored until vue-tsc supports them.
+
+## [0.2.4] - 2026-11-29
+
+### Changed
+
+- chore: public-ready: hosted runners, cache and gh-cli hardening, license, saphyr, scan fixes (68215a1)
+- Add ARCHITECTURE.md, user stories and the agent skill for public readiness (2270720)
+
+## [0.2.3] - 2026-11-29
+
+### Changed
+
+- chore(deps): vue 3.5.46, TypeScript 6.0 (supersedes Dependabot #7) (f15665e)
+
+## [0.2.2] - 2026-11-29
+
+### Added
+
+- Status bar and activity panel: the window always shows the link to Telegram (connecting, connected, waiting on a
+  Telegram limit with the time, failed), the account and the step that runs now; every step, wait, retry and error is
+  listed in the activity panel in plain language with the technical text under "Details" and Copy log; a new error is
+  announced at once and stays on the bar until dismissed. Uses `@evocaslab/ui/activity` (R-2611291501-efba).
+
+## [0.2.1] - 2026-11-29
+
+### Added
+
+- Automatic releases: a green push to `main` that changed the app bumps the patch version and this CHANGELOG, tags
+  `vX.Y.Z` and publishes the release with each archive's `.sha256`, notes from this file, and a build provenance
+  attestation once the repository is public (`scripts/app-release.sh`, `just app-release-bump`, workflow `app`;
+  B-261129-tgmm-auto-release, R-2611291205-1609).
+
+### Changed
+
+- Dependencies: clap 4.6.10, `taiki-e/install-action` 2.90.5 (pinned SHA), UI dev tools @playwright/test 1.65.1,
+  vitest 5.1, eslint 10, jsdom 31, @types/node 26; TypeScript stays on 5.9 until vue-tsc and typescript-eslint support
+  7 (B-261129-ui-typescript-7, R-2611291351-3504).
+- CI runs on the HQ self-hosted runner (repository variable `RUNNER`, `ubuntu-latest` when unset): the gate, the Linux
+  archive, the automatic release and the release job; GitHub-hosted runners only for the Windows archive (`v*` tags
+  or a manual run with `windows: true`, best effort: a release without it still publishes the Linux archive) and the
+  Docker smoke check (manual run with `docker: true`); a release run is never cancelled by a newer push
+  (B-261125-tg-media-move-ci-branch, R-2611291446-97aa).
+
+## [0.2.0] - 2026-11-22
+
+### Changed
+
+- About: copy buttons for the version line and the config, data, logs and cache folders
+  (B-261121-tg-media-move-copy-ui-logo-versioning).
+- Guide: fenced code blocks render as one command with a copy button, and `<placeholder>` parts in a code value or
+  block are outlined; copying one says to replace them first (B-261121-tg-media-move-copy-from-guide).
+- Accessibility: `eslint-plugin-vuejs-accessibility` in the UI lint, the progress bar has a name, and a Playwright run
+  (`just app-e2e`, axe plus the keyboard path plus 200 % text, 390 and 1280 px, both themes) found and fixed text that
+  ignored the browser's text size (a px body font), sideways scrolling and squeezed checkboxes at large text, a sticky
+  bar that covered the window (it scrolls away when it takes over 40 %), and a too small scroll margin under the bar
+  (R-2611220437-ba60, B-261121-tg-media-move-a11y-lint-e2e, B-261121-tg-media-move-font-scale).
+- The guide has a "Copy" button after every value in code (the Telegram app form fields: title, short name, platform,
+  description), with "Copied" shown and announced (R-2611220228-6aad).
+- The version footer sits at the bottom of the window on a short screen and follows the content on a long one
+  (R-2611220223-b16e).
+- The progress line counts items, not messages, and says an album counts as one
+  (B-261121-tg-media-move-albums-and-improvements, R-2611211521-dce3).
+- The "real client not checked on a real account" banner is removed: the first real run worked
+  (B-261118-tg-media-move-real-client-and-pickers, R-2611211521-dce3).
+
+### Added
+
+- The window gets the rest of the albums item: "Max messages" and "Max size (MB)" fields next to the dates on the
+  Transfer screen (they reach the preview and Start like the dates; the preview shows what the limits left out), a
+  "Show list" view of the plan (one line per unit, new command `plan_list` reusing `report::list_lines`) and a "Save
+  report" button after a run ends (new command `report_save` writing the core `Report` as JSON or CSV by file name,
+  atomically, into the `reports` folder of the data folder; a file-name field because the app has no file chooser)
+  (B-261121-tg-media-move-albums-and-improvements, R-2611220437-ba60).
+- A file that is already in the destination chat is skipped, so a re-run after an interrupt does not duplicate it: a
+  media message among the destination's newest 2000 counts as present when it has the same file unique id, or the same
+  size and file name (a copy re-uploads the file and gets a new id); an album counts only when every member is there.
+  New client call `Account::recent_messages` (fake and `mtproto.rs` implementations), the pure `plan::build_skipping`,
+  `Message::file_name`; the skipped count shows in the CLI plan line ("at the destination"), the report
+  (`skipped.at_destination`) and the app preview (`at_destination`, and an optional `to` in the preview request). Not
+  yet checked on a real account (B-261121-tg-media-move-albums-and-improvements, R-2611220437-ba60).
+- `tg-media copy --dry-run --list` (one line per plan unit: first id, kind, bytes, album members and caption flag) and
+  `--report FILE.json|.csv` (moved with album grouping, skipped counts, failed with reason, destination, times; written
+  atomically; no captions or names), from the new core module `report.rs`
+  (B-261121-tg-media-move-albums-and-improvements, R-2611211521-dce3).
+- An optional date range and limits for a transfer: `tg-media copy --since YYYY-MM-DD --until YYYY-MM-DD
+  --max-messages N --max-bytes N` (UTC, `--until` includes its whole day; a backwards range is refused), the same
+  optional fields in the app's preview and start requests, and from/to date fields on the Transfer screen whose
+  preview counts only the period (B-261119-tg-media-move-date-range).
+- A placeholder logo: the master `assets/logo.svg` (two chat bubbles and an arrow, to be replaced when the name and
+  mark are final), the app icon set in `app/src-tauri/icons` (made from it with `images-render` and `cargo tauri
+  icon`; the Windows and Linux builds and the window use it) and the mark in the app header
+  (B-261121-tg-media-move-copy-ui-logo-versioning, R-2611211525-8137).
+- Copy buttons (one shared `CopyButton`: clipboard with a fallback, "Copied" for 1.5 s, announced to screen readers):
+  the chat id and the `t.me` link of a picked chat, the transfer report, and "Copy details" on every error. The error
+  details hold the error code and message, the version and the commit, and are scrubbed of phone numbers, api hashes
+  and named secrets; fields other than code and message are never read (tests prove it)
+  (B-261121-tg-media-move-copy-ui-logo-versioning, R-2611211525-8137).
+- One version everywhere: the workspace version plus the git commit and the build date, shown as
+  `0.1.0 (commit, build date)` in the About screen, in a footer under every screen and by `tg-media --version`. The
+  stamp is made by `tg-media-core/build.rs` (`TG_MEDIA_COMMIT` and `TG_MEDIA_BUILD_DATE` override it; the Docker build
+  passes them as build args because its context has no `.git`; "unknown" when nothing is known)
+  (B-261121-tg-media-move-copy-ui-logo-versioning, R-2611211525-8137).
+- Albums move as albums: messages that share a Telegram `grouped_id` are one unit (planned, counted in progress and
+  resumed as one, forwarded in one call or re-sent as one album in the original order with the caption on the same
+  item; a failed item fails and retries the whole album; a date, count or size limit cuts between albums). The preview
+  shows the number of albums next to the files. The real-Telegram album send (`mtproto` feature) is written from the
+  crate docs but not yet tried on a real account (R-2611211521-dce3).
+
+### Changed
+
+- Start, Save (login keys) and Check (deletion) show a spinner while their call runs and ignore a second click or
+  Enter until the answer is in (R-2611211214-d459).
+- `just app-bundle-docker` builds the Linux archive from `docker/Dockerfile.bundle` (digest-pinned Ubuntu base, a
+  toolchain stage, BuildKit cache mounts for cargo and pnpm) instead of one `docker run` script, so a source-only
+  rebuild reuses the toolchain layers; `just app-bundle-docker-check` and a CI job smoke-test the toolchain stage
+  (R-2611211425-1908).
+- A search result outside your chats (a stranger, a public channel you never joined) is marked "not in your chats"
+  and cannot be picked as a source or a destination; a person or bot named by `@username` or a `t.me` link can,
+  contact or not. Start checks both chats again as they are now (R-2611211206-da56).
+- Search pickers instead of loading every chat: the Transfer screen is three steps (source chat, destination chat,
+  what to move with a dry-run preview). A picker shows the recent chats on open (one dialogs page, cached) and searches
+  Telegram as you type (debounced 400 ms, at least 2 characters, each query cached for 2 minutes; an id, `@username`
+  or `t.me` link is resolved once). The Chats tab and the `chats` and `resolve_chat` commands are replaced by
+  `chat_search`; a FloodWait is its own error code (`flood_wait`).
+- The title, language and tabs stay fixed at the top while a screen scrolls.
+- Icons, focus and keyboard: a small inline icon set (tabs, picker rows by chat kind, a magnifier in the search field,
+  the transfer buttons, errors), the caret starts in the source search and moves to the destination search and then
+  to step 3 as the user picks; arrow keys, Home and End walk the results and the tabs, Esc clears a search, `/` jumps
+  to the search; a failed action moves focus to its error; a skip link, tab panels, `role="status"` and `aria-busy`
+  on progress and loading; password fields get a Show/Hide button; full-width result rows, 32-44 px targets,
+  checkboxes on one line with their text, no layout shift while the result heading changes, and reduced motion
+  respected. The error box's Copy button is translated.
+- The Guide (Ukrainian and English) explains the two logins (the app's `api_id` and `api_hash` from my.telegram.org,
+  then the account login) with a worked example of the Telegram form and copy-paste values; install and build details
+  stay in the README. The Login screen links to the matching Guide section (why two logins, the keys, the code step).
+- Dependencies: the pinned GitHub Actions are updated (checkout v7.0.1, setup-node v7.1.0, upload-artifact v7.0.2,
+  download-artifact v8.0.2, pnpm/action-setup v6.1.1); `glob` and `minimatch` are overridden to patched versions in the
+  UI's dev dependencies (two moderate advisories).
+- The portable archives are built with the real Telegram client (`--features mtproto`), so the downloaded Linux and
+  Windows builds can log in to a real account; `--demo` still starts the fake account.
+- One logged-in account instead of an old and a new one: a transfer moves messages from a source chat to a destination
+  chat of the same account (one `Account` trait, one login, `--from` and `--to` in the CLI).
+
+### Added
+
+- The desktop window runs on the real client when built with the `mtproto` feature (demo stays the default): one
+  session kept behind a lazy factory, "stay logged in" setting, logout that deletes the session, chat pickers with
+  search and lookup by `@username`, `t.me` link or id, a count-free chat list for real accounts, progress with bytes,
+  speed and time left, and an optional deletion of successfully moved messages (separate step, count-confirmed, off by
+  default). `just app-fetch-linux` downloads the portable Linux build of main from CI and checks its `.sha256`.
+
+- The real Telegram client (feature `mtproto`, `grammers` 0.12, off by default, never run against Telegram yet): login
+  (phone, code, 2FA password), dialogs, history by type, server-side forward in batches, download and re-send as the
+  fallback, `FLOOD_WAIT` and forward-restricted mapped to the transfer errors. CLI `login`, `logout` and
+  `list --counts`. The session file is created with mode 0600 in a private folder and removed with its SQLite side
+  files on logout; the api keys are saved private and never printed. New `TransferError::Unsupported` (a message that
+  cannot be copied is reported, not retried).
+
+- Content types (text, photo, video, document, voice or video note, audio, sticker or GIF, link, poll or location,
+  other): the chat list and the preview show count and size per type, the user ticks the types to move (default all),
+  and the transfer moves only those in the original order. Forward is the default; a chat that forbids forwarding is
+  copied without the label, and the preview states the mode. Source messages are never deleted. No date range yet.
+
+- Scaffold: Rust workspace (`tg-media-core`, `tg-media-cli`, `tg-media-app`), Tauri 2 + Vue 3 app with Ukrainian
+  (default) and English texts, the Guide, and a demo mode on a fake account.
+- Portable Linux (`.tar.gz`) and Windows (`.zip`) bundles with `.sha256` files, built by `scripts/app-bundle.sh`
+  and the `app` workflow.

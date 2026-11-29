@@ -1,0 +1,35 @@
+# The GitHub CLI for a job that calls `gh`: GitHub-hosted runners have it; the HQ self-hosted runner image does not, so
+# this downloads a pinned release (checksum checked) into the job's temp folder. No sudo, nothing installed system-wide,
+# and nothing written to GITHUB_PATH or GITHUB_ENV (zizmor github-env): later steps call the binary by the output `bin`.
+name: gh-cli
+description: Give the path of a GitHub CLI (the runner's own, else a pinned download) as the output `bin`.
+
+outputs:
+  bin:
+    description: Absolute path of the gh binary.
+    value: ${{ steps.gh.outputs.bin }}
+
+runs:
+  using: composite
+  steps:
+    - name: GitHub CLI
+      id: gh
+      shell: bash
+      env:
+        GH_VERSION: 2.105.0
+        GH_SHA256: 79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+      run: |
+        set -euo pipefail
+        if command -v gh >/dev/null 2>&1; then
+          gh --version | head -n1
+          echo "bin=$(command -v gh)" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        tarball="gh_${GH_VERSION}_linux_amd64.tar.gz"
+        dir="$RUNNER_TEMP/gh-cli"
+        mkdir -p "$dir"
+        curl -fsSL -o "$dir/$tarball" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/$tarball"
+        echo "$GH_SHA256  $dir/$tarball" | sha256sum -c -
+        tar -xzf "$dir/$tarball" -C "$dir" --strip-components=1
+        "$dir/bin/gh" --version | head -n1
+        echo "bin=$dir/bin/gh" >>"$GITHUB_OUTPUT"

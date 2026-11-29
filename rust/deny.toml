@@ -1,0 +1,23 @@
+# cargo deny check  (needs network for the advisory db; run in CI / the weekly chore, not per commit)
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+private = { ignore = true }  # workspace crates are publish = false (MIT OR Apache-2.0, LICENSE)
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "Zlib", "Unicode-3.0", "Unlicense", "CC0-1.0", "MPL-2.0", "BSL-1.0", "0BSD",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true  # path deps of unpublished workspace crates
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

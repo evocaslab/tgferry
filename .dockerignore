@@ -1,0 +1,18 @@
+# Docker build context: sources only (the Dockerfile copies what it needs).
+.git
+.idea
+.worktrees
+dist
+rust/target
+rust/target-*
+app/ui/node_modules
+app/ui/dist
+app/src-tauri/target
+app/src-tauri/gen
+data
+sessions
+*.session
+*.session-journal
+credentials.*
+config.yaml
+app.yml

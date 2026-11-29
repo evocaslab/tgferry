@@ -1,0 +1,494 @@
+//! What the app does, as events the UI can show: connecting, login steps, chat lists, previews, the transfer with its
+//! retries and failed items, deletions. Kept in memory (the last [`KEEP`] events); the UI polls them with the
+//! `activity` command and shows the newest open one in the status bar and all of them in the activity panel.
+//!
+//! Every event carries a text key of `assets/i18n` and its arguments, never a secret or message text: ids, counts
+//! and seconds only. The log file (`tracing`) keeps its own lines.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use tgferry_core::backoff::{RetryNotice, RetryReason};
+
+use crate::dto::{
+    ActivityEvent, ActivityKind, ActivityPage, ActivityPhase, ApiError, ConnectionState, ErrorCode,
+    LoginState, TransferState, TransferStatus,
+};
+
+/// Events kept in memory.
+pub const KEEP: usize = 500;
+
+/// Every text key an event may carry; a test checks both languages have them.
+pub const TEXT_KEYS: &[&str] = &[
+    "activity.connect",
+    "activity.connect.ok",
+    "activity.connect.demo",
+    "activity.login.code_request",
+    "activity.login.code_sent",
+    "activity.login.code_check",
+    "activity.login.password_check",
+    "activity.login.checked",
+    "activity.login.done",
+    "activity.login.password_needed",
+    "activity.logout",
+    "activity.logout.ok",
+    "activity.chats.fetch",
+    "activity.chats.ok",
+    "activity.preview.fetch",
+    "activity.preview.ok",
+    "activity.plan.fetch",
+    "activity.plan.ok",
+    "activity.report.save",
+    "activity.report.saved",
+    "activity.transfer.starting",
+    "activity.transfer.started",
+    "activity.transfer.run",
+    "activity.transfer.planned",
+    "activity.transfer.progress",
+    "activity.transfer.finished",
+    "activity.transfer.paused",
+    "activity.transfer.flood_paused",
+    "activity.transfer.pause_request",
+    "activity.transfer.pause_asked",
+    "activity.transfer.reset",
+    "activity.transfer.reset_ok",
+    "activity.transfer.failed",
+    "activity.item.failed",
+    "activity.retry.flood",
+    "activity.retry.temporary",
+    "activity.delete.count",
+    "activity.delete.counted",
+    "activity.delete.run",
+    "activity.delete.ok",
+    "activity.credentials.save",
+    "activity.settings.save",
+    "activity.saved",
+    "activity.failed",
+];
+
+/// One event to record; `seq`, `op` and the time are added by the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// What it is about.
+    pub kind: ActivityKind,
+    /// Where it stands.
+    pub phase: ActivityPhase,
+    /// Text key (one of [`TEXT_KEYS`]).
+    pub text: &'static str,
+    /// Values of the text.
+    pub args: Vec<String>,
+    /// Technical detail.
+    pub detail: Option<String>,
+    /// Error code.
+    pub code: Option<ErrorCode>,
+}
+
+impl Note {
+    /// A note without arguments or detail.
+    #[must_use]
+    pub const fn new(kind: ActivityKind, phase: ActivityPhase, text: &'static str) -> Self {
+        Self {
+            kind,
+            phase,
+            text,
+            args: Vec::new(),
+            detail: None,
+            code: None,
+        }
+    }
+
+    /// The same note with these text values.
+    #[must_use]
+    pub fn args<I: IntoIterator<Item = T>, T: ToString>(mut self, args: I) -> Self {
+        self.args = args.into_iter().map(|a| a.to_string()).collect();
+        self
+    }
+
+    /// The failure of an operation: the plain line is the error code's text (`error.<code>`), the detail its message.
+    #[must_use]
+    pub fn failed(kind: ActivityKind, e: &ApiError) -> Self {
+        Self {
+            kind,
+            phase: ActivityPhase::Error,
+            text: "activity.failed",
+            args: vec![code_name(e.code)],
+            detail: Some(e.message.clone()),
+            code: Some(e.code),
+        }
+    }
+}
+
+/// How a command shows up in the activity: its kind, the line while it runs, and the line when it worked.
+#[derive(Debug, Clone, Copy)]
+pub struct CommandNotes {
+    /// What it is about.
+    pub kind: ActivityKind,
+    /// Text while it runs.
+    pub start: &'static str,
+    /// Text (and values) when it worked.
+    pub ok: OkText,
+}
+
+/// The line of a command that worked.
+#[derive(Debug, Clone, Copy)]
+pub enum OkText {
+    /// Always this text.
+    Plain(&'static str),
+    /// Text and values read from the command's result.
+    From(fn(&serde_json::Value) -> (&'static str, Vec<String>)),
+}
+
+impl CommandNotes {
+    /// The start note.
+    #[must_use]
+    pub const fn start_note(&self) -> Note {
+        Note::new(self.kind, ActivityPhase::Start, self.start)
+    }
+
+    /// The note of a result: `ok` with the values read from it, or the failure.
+    #[must_use]
+    pub fn end_note(&self, result: &Result<serde_json::Value, ApiError>) -> Note {
+        match result {
+            Ok(v) => {
+                let (text, args) = match self.ok {
+                    OkText::Plain(text) => (text, Vec::new()),
+                    OkText::From(read) => read(v),
+                };
+                Note {
+                    args,
+                    ..Note::new(self.kind, ActivityPhase::Ok, text)
+                }
+            }
+            Err(e) => Note::failed(self.kind, e),
+        }
+    }
+}
+
+/// A number field of a result, as text ("0" when absent).
+fn num(v: &serde_json::Value, key: &str) -> String {
+    v.get(key)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0)
+        .to_string()
+}
+
+/// After a code or password: where the login stands now.
+fn login_step(v: &serde_json::Value) -> (&'static str, Vec<String>) {
+    match v.get("state").and_then(serde_json::Value::as_str) {
+        Some("logged_in") => ("activity.login.done", Vec::new()),
+        Some("password_needed") => ("activity.login.password_needed", Vec::new()),
+        _ => ("activity.login.checked", Vec::new()),
+    }
+}
+
+/// The activity lines of a command; `None` for the reads the UI polls or loads at start (they are not news).
+#[must_use]
+pub fn for_command(name: &str) -> Option<CommandNotes> {
+    use ActivityKind as K;
+    use OkText::{From, Plain};
+    let (kind, start, ok) = match name {
+        "credentials_save" => (
+            K::Settings,
+            "activity.credentials.save",
+            Plain("activity.saved"),
+        ),
+        "settings_save" => (
+            K::Settings,
+            "activity.settings.save",
+            Plain("activity.saved"),
+        ),
+        "login_phone" => (
+            K::Login,
+            "activity.login.code_request",
+            Plain("activity.login.code_sent"),
+        ),
+        "login_code" => (K::Login, "activity.login.code_check", From(login_step)),
+        "login_password" => (K::Login, "activity.login.password_check", From(login_step)),
+        "logout" => (K::Login, "activity.logout", Plain("activity.logout.ok")),
+        "chat_search" => (
+            K::Chats,
+            "activity.chats.fetch",
+            From(|v| {
+                let n = v
+                    .get("chats")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, Vec::len);
+                ("activity.chats.ok", vec![n.to_string()])
+            }),
+        ),
+        "preview" => (
+            K::Preview,
+            "activity.preview.fetch",
+            From(|v| ("activity.preview.ok", vec![num(v, "selected")])),
+        ),
+        "plan_list" => (
+            K::Preview,
+            "activity.plan.fetch",
+            From(|v| ("activity.plan.ok", vec![num(v, "units")])),
+        ),
+        "report_save" => (
+            K::Report,
+            "activity.report.save",
+            Plain("activity.report.saved"),
+        ),
+        "transfer_start" | "transfer_resume" => (
+            K::Transfer,
+            "activity.transfer.starting",
+            Plain("activity.transfer.started"),
+        ),
+        "transfer_pause" => (
+            K::Transfer,
+            "activity.transfer.pause_request",
+            Plain("activity.transfer.pause_asked"),
+        ),
+        "transfer_reset" => (
+            K::Transfer,
+            "activity.transfer.reset",
+            Plain("activity.transfer.reset_ok"),
+        ),
+        "delete_preview" => (
+            K::Delete,
+            "activity.delete.count",
+            From(|v| ("activity.delete.counted", vec![num(v, "count")])),
+        ),
+        "delete_run" => (
+            K::Delete,
+            "activity.delete.run",
+            From(|v| {
+                (
+                    "activity.delete.ok",
+                    vec![num(v, "deleted"), num(v, "requested")],
+                )
+            }),
+        ),
+        _ => return None,
+    };
+    Some(CommandNotes { kind, start, ok })
+}
+
+/// The last line of a transfer run, from its end state.
+#[must_use]
+pub fn transfer_end(status: &TransferStatus) -> Note {
+    use ActivityKind::Transfer;
+    match status.state {
+        TransferState::Finished => {
+            Note::new(Transfer, ActivityPhase::Ok, "activity.transfer.finished")
+                .args([status.done, status.failed])
+        }
+        TransferState::FloodWait => {
+            let seconds = status.wait_seconds.unwrap_or(0);
+            Note {
+                detail: Some(format!("FLOOD_WAIT: {seconds} s")),
+                code: Some(ErrorCode::FloodWait),
+                ..Note::new(
+                    Transfer,
+                    ActivityPhase::Error,
+                    "activity.transfer.flood_paused",
+                )
+                .args([seconds])
+            }
+        }
+        TransferState::Failed => Note {
+            detail: status.message.clone(),
+            ..Note::new(Transfer, ActivityPhase::Error, "activity.transfer.failed")
+        },
+        TransferState::Paused | TransferState::Idle | TransferState::Running => {
+            Note::new(Transfer, ActivityPhase::Cancel, "activity.transfer.paused")
+                .args([status.done, status.total])
+        }
+    }
+}
+
+/// A message (or album) of a transfer that failed for good: its id and the short reason, no text.
+#[must_use]
+pub fn item_failed(message: i32, reason: &str) -> Note {
+    Note {
+        detail: Some(format!("message {message}: {reason}")),
+        ..Note::new(
+            ActivityKind::Item,
+            ActivityPhase::Error,
+            "activity.item.failed",
+        )
+        .args([message])
+    }
+}
+
+/// The line of a wait of the retry loop.
+#[must_use]
+pub fn retry_note(notice: &RetryNotice) -> Note {
+    let attempt = notice.attempt.to_string();
+    let max = notice.max_attempts.to_string();
+    match notice.reason {
+        RetryReason::FloodWait { seconds } => Note {
+            detail: Some(format!(
+                "FLOOD_WAIT: {seconds} s, attempt {attempt} of {max}"
+            )),
+            code: Some(ErrorCode::FloodWait),
+            ..Note::new(
+                ActivityKind::Transfer,
+                ActivityPhase::Retry,
+                "activity.retry.flood",
+            )
+            .args([notice.wait.as_secs().to_string(), attempt, max])
+        },
+        RetryReason::Temporary => Note {
+            detail: Some(format!("temporary failure, attempt {attempt} of {max}")),
+            ..Note::new(
+                ActivityKind::Transfer,
+                ActivityPhase::Retry,
+                "activity.retry.temporary",
+            )
+            .args([notice.wait.as_secs().to_string(), attempt, max])
+        },
+    }
+}
+
+/// The snake-case name of a code, as the UI's `error.<code>` keys use it.
+fn code_name(code: ErrorCode) -> String {
+    serde_json::to_value(code)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The events and the state of the link.
+#[derive(Debug)]
+pub struct ActivityLog {
+    events: VecDeque<ActivityEvent>,
+    last_seq: u64,
+    last_op: u64,
+    /// The last event of each open operation.
+    open: BTreeMap<u64, ActivityEvent>,
+    connection: ConnectionState,
+    wait_until_ms: Option<i64>,
+}
+
+impl Default for ActivityLog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ActivityLog {
+    /// An empty log, not connected.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            events: VecDeque::new(),
+            last_seq: 0,
+            last_op: 0,
+            open: BTreeMap::new(),
+            connection: ConnectionState::NotConnected,
+            wait_until_ms: None,
+        }
+    }
+
+    /// A new operation id.
+    pub fn new_op(&mut self) -> u64 {
+        self.last_op += 1;
+        self.last_op
+    }
+
+    /// Record `note` as part of operation `op` at `now_ms`. An `ok`, `error` or `cancel` ends the operation.
+    pub fn record(&mut self, op: u64, note: Note, now_ms: i64) -> ActivityEvent {
+        self.last_seq += 1;
+        let event = ActivityEvent {
+            seq: self.last_seq,
+            op,
+            time_ms: now_ms,
+            kind: note.kind,
+            phase: note.phase,
+            text: note.text.to_owned(),
+            args: note.args,
+            detail: note.detail,
+            code: note.code,
+        };
+        match event.phase {
+            ActivityPhase::Start | ActivityPhase::Progress | ActivityPhase::Retry => {
+                self.open.insert(op, event.clone());
+            }
+            ActivityPhase::Ok | ActivityPhase::Error | ActivityPhase::Cancel => {
+                self.open.remove(&op);
+            }
+        }
+        self.events.push_back(event.clone());
+        while self.events.len() > KEEP {
+            self.events.pop_front();
+        }
+        event
+    }
+
+    /// A one-event operation (a failed item): a new op, recorded at once.
+    pub fn single(&mut self, note: Note, now_ms: i64) -> ActivityEvent {
+        let op = self.new_op();
+        self.record(op, note, now_ms)
+    }
+
+    /// Set the link state. `wait_until_ms` only counts for [`ConnectionState::Waiting`].
+    pub fn set_connection(&mut self, state: ConnectionState, wait_until_ms: Option<i64>) {
+        self.connection = state;
+        self.wait_until_ms = if state == ConnectionState::Waiting {
+            wait_until_ms
+        } else {
+            None
+        };
+    }
+
+    /// The link state at `now_ms`: a wait that is over is connected again.
+    #[must_use]
+    pub fn connection(&self, now_ms: i64) -> (ConnectionState, Option<i64>) {
+        match (self.connection, self.wait_until_ms) {
+            (ConnectionState::Waiting, Some(until)) if until <= now_ms => {
+                (ConnectionState::Connected, None)
+            }
+            (state, until) => (state, until),
+        }
+    }
+
+    /// The last event of the newest open operation.
+    #[must_use]
+    pub fn current(&self) -> Option<ActivityEvent> {
+        self.open.values().max_by_key(|e| e.seq).cloned()
+    }
+
+    /// The events after `since`, the `next` to ask with, and whether some after `since` are gone.
+    #[must_use]
+    pub fn after(&self, since: u64) -> (Vec<ActivityEvent>, u64, bool) {
+        let events: Vec<ActivityEvent> = self
+            .events
+            .iter()
+            .filter(|e| e.seq > since)
+            .cloned()
+            .collect();
+        let first_kept = self.events.front().map_or(self.last_seq + 1, |e| e.seq);
+        let dropped = since + 1 < first_kept && since < self.last_seq;
+        (events, self.last_seq, dropped)
+    }
+
+    /// One page for the UI.
+    #[must_use]
+    pub fn page(&self, since: u64, login: LoginState, now_ms: i64) -> ActivityPage {
+        let (events, next, dropped) = self.after(since);
+        let (connection, wait_until_ms) = self.connection(now_ms);
+        ActivityPage {
+            events,
+            next,
+            dropped,
+            connection,
+            wait_until_ms,
+            login,
+            current: self.current(),
+        }
+    }
+}
+
+/// Unix time in milliseconds.
+#[must_use]
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+#[path = "activity_test.rs"]
+mod tests;

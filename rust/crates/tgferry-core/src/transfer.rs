@@ -1,0 +1,270 @@
+//! The transfer loop: walk the plan, forward first, download and send a copy when forwarding is refused, obey
+//! `FLOOD_WAIT`, save the resume state, stop on request. This loop never deletes a source message; the optional deletion is the separate step in
+//! [`crate::cleanup`].
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+
+use crate::backoff::{Policy, Sleeper, retry};
+use crate::model::{ChatId, MessageId};
+use crate::plan::{CopyPlan, Method, PlanEntry};
+use crate::resume::{Failure, ResumeStore, StoreError};
+use crate::traits::{Account, CallResult, TransferError};
+
+/// A request to stop at the next item (pause). Resuming is running the same plan again: the state skips what is done.
+#[derive(Debug, Default)]
+pub struct Control {
+    stop: AtomicBool,
+}
+
+impl Control {
+    /// A control that does not ask to stop.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Ask the loop to stop after the current item.
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Clear the request.
+    pub fn clear(&self) {
+        self.stop.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether a stop was asked for.
+    #[must_use]
+    pub fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+/// Counters of one run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    /// Items in the plan.
+    pub total: usize,
+    /// Moved now or in an earlier run.
+    pub done: usize,
+    /// Of `done`, moved by this run through a server-side forward.
+    pub forwarded: usize,
+    /// Of `done`, moved by this run as a copy (download and send).
+    pub reuploaded: usize,
+    /// Failed for good (expired, repeated temporary failure).
+    pub failed: usize,
+    /// Of `done`, albums (an album counts once in `total` and `done`).
+    pub albums: usize,
+    /// Of `done`, found moved by an earlier run (nothing was sent for them now).
+    pub already: usize,
+    /// Bytes of the `done` items.
+    pub bytes_done: u64,
+    /// Bytes moved by this run (the base of the speed).
+    pub bytes_run: u64,
+    /// The newest item that failed for good: its first message id and the short reason (`expired`, `transient`,
+    /// `restricted`, `unsupported`). The app shows it; not part of the JSON summary.
+    #[serde(skip)]
+    pub last_failure: Option<(MessageId, &'static str)>,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Every item was handled.
+    Finished,
+    /// Stopped on request; resume by running again.
+    Interrupted,
+    /// Telegram asked for a wait too long to sit out: resume after `seconds`.
+    FloodWait {
+        /// Seconds asked for.
+        seconds: u32,
+    },
+}
+
+/// A run could not go on.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// The state file failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// Telegram refused for good (bad session, ban).
+    #[error("{0}")]
+    Fatal(String),
+    /// The saved state belongs to another destination chat.
+    #[error("the saved state moves to chat {saved}, not {requested}: use another state file")]
+    DestinationMismatch {
+        /// Chat in the state.
+        saved: ChatId,
+        /// Chat asked for.
+        requested: ChatId,
+    },
+}
+
+/// What a run needs besides the account.
+#[derive(Debug, Clone, Copy)]
+pub struct Job<'a> {
+    /// The plan.
+    pub plan: &'a CopyPlan,
+    /// Destination chat (another chat of the same account).
+    pub to: ChatId,
+    /// Retry rules.
+    pub policy: Policy,
+    /// Save the state every this many items (and always on exit).
+    pub save_every: usize,
+}
+
+/// Run the plan.
+pub fn run(
+    job: &Job<'_>,
+    account: &mut dyn Account,
+    store: &mut dyn ResumeStore,
+    sleeper: &mut dyn Sleeper,
+    control: &Control,
+    on_progress: &mut dyn FnMut(&Progress),
+) -> Result<(Outcome, Progress), RunError> {
+    let mut state = store.load()?;
+    match state.destination {
+        Some(saved) if saved != job.to => {
+            return Err(RunError::DestinationMismatch {
+                saved,
+                requested: job.to,
+            });
+        }
+        _ => state.destination = Some(job.to),
+    }
+    let mut progress = Progress {
+        total: job.plan.entries.len(),
+        ..Progress::default()
+    };
+    let mut restricted = false;
+    let mut since_save = 0_usize;
+
+    for entry in &job.plan.entries {
+        if control.stop_requested() {
+            store.save(&state)?;
+            return Ok((Outcome::Interrupted, progress));
+        }
+        // An album is moved whole or not at all, so it is done only when every item is.
+        if entry
+            .items
+            .iter()
+            .all(|m| state.done.contains(&(m.chat, m.id)) || state.copied.contains(&m.unique_id))
+        {
+            progress.done += 1;
+            progress.already += 1;
+            progress.albums += usize::from(entry.is_album());
+            progress.bytes_done += entry.bytes();
+            on_progress(&progress);
+            continue;
+        }
+        let result = copy_one(entry, job, account, sleeper, &mut restricted);
+        match result {
+            Ok(used) => {
+                for m in &entry.items {
+                    state.done.insert((m.chat, m.id));
+                    state.copied.insert(&m.unique_id);
+                }
+                progress.done += 1;
+                progress.albums += usize::from(entry.is_album());
+                progress.bytes_done += entry.bytes();
+                progress.bytes_run += entry.bytes();
+                match used {
+                    Method::Forward => progress.forwarded += 1,
+                    Method::Reupload => progress.reuploaded += 1,
+                }
+            }
+            Err(TransferError::FloodWait { seconds }) => {
+                store.save(&state)?;
+                return Ok((Outcome::FloodWait { seconds }, progress));
+            }
+            Err(TransferError::Fatal(message)) => {
+                store.save(&state)?;
+                return Err(RunError::Fatal(message));
+            }
+            Err(other) => {
+                progress.failed += 1;
+                progress.last_failure = Some((entry.first().id, reason(&other)));
+                tracing::warn!(
+                    message = entry.first().id,
+                    reason = reason(&other),
+                    "an item failed for good"
+                );
+                // Every item of a failed album is listed: none was sent, the next run retries the whole album.
+                for m in &entry.items {
+                    state.failed.push(Failure {
+                        chat: m.chat,
+                        message: m.id,
+                        reason: reason(&other).to_owned(),
+                    });
+                }
+            }
+        }
+        on_progress(&progress);
+        since_save += 1;
+        if since_save >= job.save_every {
+            store.save(&state)?;
+            since_save = 0;
+        }
+    }
+    store.save(&state)?;
+    Ok((Outcome::Finished, progress))
+}
+
+fn reason(e: &TransferError) -> &'static str {
+    match e {
+        TransferError::Expired => "expired",
+        TransferError::Transient(_) | TransferError::FloodWait { .. } => "transient",
+        TransferError::ForwardRestricted => "restricted",
+        TransferError::Unsupported(_) => "unsupported",
+        TransferError::Fatal(_) => "fatal",
+    }
+}
+
+/// Move one message; the method that worked. `restricted` remembers that this chat refused forwarding.
+fn copy_one(
+    entry: &PlanEntry,
+    job: &Job<'_>,
+    account: &mut dyn Account,
+    sleeper: &mut dyn Sleeper,
+    restricted: &mut bool,
+) -> CallResult<Method> {
+    let item = entry.first();
+    let ids: Vec<_> = entry.items.iter().map(|m| m.id).collect();
+    if entry.method == Method::Forward && !*restricted {
+        let r = retry(&job.policy, sleeper, || {
+            account.forward(item.chat, &ids, job.to)
+        });
+        match r {
+            Ok(()) => return Ok(Method::Forward),
+            Err(TransferError::ForwardRestricted) => {
+                tracing::info!(
+                    chat = item.chat,
+                    "forwarding refused, switching to download and copy"
+                );
+                *restricted = true;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if entry.is_album() {
+        // Download everything first: a failure here sends nothing, so no half album reaches the destination.
+        let mut files = Vec::with_capacity(entry.items.len());
+        for m in &entry.items {
+            let data = retry(&job.policy, sleeper, || account.download(m))?;
+            files.push((m.clone(), data));
+        }
+        retry(&job.policy, sleeper, || account.send_album(&files, job.to))?;
+        return Ok(Method::Reupload);
+    }
+    let data = retry(&job.policy, sleeper, || account.download(item))?;
+    retry(&job.policy, sleeper, || {
+        account.send_copy(item, data.clone(), job.to)
+    })?;
+    Ok(Method::Reupload)
+}
+
+#[cfg(test)]
+#[path = "transfer_test.rs"]
+mod tests;

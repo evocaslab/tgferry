@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1
+# Linux portable archive in an Ubuntu container: no sudo and no Tauri libraries on the host, only Docker with BuildKit.
+#
+#   just app-bundle-docker            (docker build --target out --output type=local,dest=dist, context = repo root)
+#   just app-bundle-docker-check      (builds only up to the `toolchain` stage and runs its version check)
+#
+# Stages: base (digest-pinned Ubuntu + apt packages) -> toolchain (rustup with the channel of rust/rust-toolchain.toml,
+# tauri-cli, Node, pnpm) -> ui-deps (pnpm install) -> build (sources, scripts/app-bundle.sh) -> out (only the archive).
+# Layers before `build` depend on no source file except the toolchain file and the UI lockfile, so a source-only change
+# rebuilds `build` alone; BuildKit cache mounts keep the cargo registry, the target directory and the pnpm store.
+# Bumping the base: `docker buildx imagetools inspect ubuntu:24.04` and copy the top-level Digest below.
+
+ARG UBUNTU_DIGEST=sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
+
+FROM ubuntu:24.04@${UBUNTU_DIGEST} AS base
+ENV DEBIAN_FRONTEND=noninteractive
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends build-essential pkg-config curl ca-certificates xz-utils git \
+      libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
+      libdbus-1-dev patchelf xdg-utils
+
+FROM base AS toolchain
+ARG NODE_VERSION=24.11.1
+ARG PNPM_VERSION=12
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:/opt/node/bin:$PATH
+# Only the toolchain file is copied here, so a source change does not invalidate this stage. The pinned channel is also
+# the default: `cargo install` runs outside rust/, where no rust-toolchain.toml applies.
+COPY rust/rust-toolchain.toml /tmp/rust-toolchain.toml
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none \
+    && channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /tmp/rust-toolchain.toml) \
+    && { [ -n "$channel" ] || { echo "no channel in rust/rust-toolchain.toml" >&2; exit 1; }; } \
+    && rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy \
+    && rustup default "$channel"
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/cache/install-target \
+    CARGO_TARGET_DIR=/cache/install-target cargo install tauri-cli --version '^2' --locked
+RUN arch=$(uname -m); case "$arch" in aarch64) narch=arm64 ;; *) narch=x64 ;; esac \
+    && mkdir -p /opt/node \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" \
+      | tar -xJ -C /opt/node --strip-components=1 \
+    && npm install -g "pnpm@${PNPM_VERSION}" >/dev/null
+# The smoke check (`just app-bundle-docker-check` builds up to here): every tool the build stage needs answers.
+RUN cargo --version && rustc --version && cargo tauri --version && node --version && pnpm --version \
+    && pkg-config --exists webkit2gtk-4.1 gtk+-3.0 openssl
+
+FROM toolchain AS ui-deps
+WORKDIR /build/app/ui
+COPY app/ui/package.json app/ui/pnpm-lock.yaml app/ui/pnpm-workspace.yaml ./
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
+
+FROM ui-deps AS build
+WORKDIR /build
+# The context has no .git (.dockerignore), so the commit and date come from build args (scripts/app-bundle-docker.sh
+# passes them); empty means "unknown" / today, as rust/crates/tgferry-core/build.rs decides.
+ARG TGFERRY_COMMIT=
+ARG TGFERRY_BUILD_DATE=
+ENV TGFERRY_COMMIT=${TGFERRY_COMMIT} TGFERRY_BUILD_DATE=${TGFERRY_BUILD_DATE}
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/cache/target \
+    CARGO_TARGET_DIR=/cache/target scripts/app-bundle.sh
+
+FROM scratch AS out
+COPY --from=build /build/dist/tgferry-* /

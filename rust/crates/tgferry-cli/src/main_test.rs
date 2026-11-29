@@ -1,0 +1,397 @@
+//! Tests of `main.rs`.
+
+use super::*;
+
+/// Answers from a script; asking for more than the script holds fails the test.
+struct Script(std::collections::VecDeque<&'static str>);
+
+impl Script {
+    fn new(answers: &[&'static str]) -> Self {
+        Self(answers.iter().copied().collect())
+    }
+    fn next(&mut self) -> std::io::Result<String> {
+        self.0
+            .pop_front()
+            .map(str::to_owned)
+            .ok_or_else(|| std::io::Error::other("the script ran out of answers"))
+    }
+}
+
+impl Prompt for Script {
+    fn line(&mut self, _: &str) -> std::io::Result<String> {
+        self.next()
+    }
+    fn secret(&mut self, _: &str) -> std::io::Result<String> {
+        self.next()
+    }
+}
+
+fn run_with(
+    args: &[&str],
+    root: &std::path::Path,
+    answers: &[&'static str],
+) -> (Result<(), CliError>, String) {
+    let cli = Cli::try_parse_from(std::iter::once("tgferry-cli").chain(args.iter().copied()))
+        .expect("args");
+    let mut out = Vec::new();
+    let r = run(
+        cli,
+        &AppPaths::under(root),
+        &mut Script::new(answers),
+        &mut out,
+    );
+    (r, String::from_utf8(out).expect("utf8"))
+}
+
+fn run_args(args: &[&str], root: &std::path::Path) -> (Result<(), CliError>, String) {
+    run_with(args, root, &[])
+}
+
+#[test]
+fn demo_login_walks_phone_code_and_password() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (r, out) = run_with(
+        &["login", "--demo"],
+        dir.path(),
+        &["+380501234567", "11111"],
+    );
+    r.expect("login");
+    assert!(out.contains("logged in"), "{out}");
+    let (r, out) = run_with(
+        &["login", "--demo"],
+        dir.path(),
+        &["+380501234567", "22222", "demo"],
+    );
+    r.expect("login with password");
+    assert!(out.contains("logged in"), "{out}");
+}
+
+#[test]
+fn a_wrong_code_or_password_stops_with_telegrams_reason() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (r, _) = run_with(
+        &["login", "--demo"],
+        dir.path(),
+        &["+380501234567", "00000"],
+    );
+    assert!(
+        r.expect_err("bad code")
+            .to_string()
+            .contains("PHONE_CODE_INVALID")
+    );
+    let (r, _) = run_with(
+        &["login", "--demo"],
+        dir.path(),
+        &["+380501234567", "22222", "wrong"],
+    );
+    assert!(
+        r.expect_err("bad password")
+            .to_string()
+            .contains("PASSWORD_HASH_INVALID")
+    );
+}
+
+#[test]
+fn the_api_keys_are_asked_once_saved_private_and_never_printed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let keys =
+        credentials(&paths, &mut Script::new(&["12345", "secret-hash-value"])).expect("typed");
+    assert_eq!(keys.api_id, 12345);
+    assert!(!format!("{keys:?}").contains("secret-hash-value"));
+    // The second time nothing is asked: an empty script would fail.
+    let again = credentials(&paths, &mut Script::new(&[])).expect("saved");
+    assert_eq!(again, keys);
+    assert!(tgferry_core::session_store::is_private(&paths.credentials_file()).expect("mode"));
+}
+
+#[test]
+fn bad_api_keys_are_refused_before_anything_is_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    assert!(credentials(&paths, &mut Script::new(&["abc", "x"])).is_err());
+    assert!(credentials(&paths, &mut Script::new(&["1", ""])).is_err());
+    assert!(!paths.credentials_file().exists());
+}
+
+#[test]
+fn logout_deletes_the_session_file_and_its_side_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let session = paths.session_file();
+    tgferry_core::session_store::prepare(&session).expect("session");
+    let side = tgferry_core::session_store::files(&session)[1].clone();
+    std::fs::write(&side, b"x").expect("side");
+    let (r, out) = run_args(&["logout"], dir.path());
+    r.expect("logout");
+    assert!(out.contains("deleted"), "{out}");
+    assert!(!session.exists() && !side.exists());
+    let (r, out) = run_args(&["logout"], dir.path());
+    r.expect("again");
+    assert!(out.contains("no session file"), "{out}");
+}
+
+#[test]
+fn counts_fill_the_per_type_numbers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (r, out) = run_args(&["list", "--demo", "--counts"], dir.path());
+    r.expect("list");
+    assert!(out.contains("total messages: 27"), "{out}");
+}
+
+#[test]
+fn list_demo_prints_counts_per_type_and_the_total() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (r, out) = run_args(&["list", "--demo"], dir.path());
+    r.expect("list");
+    assert!(
+        out.contains("Family") && out.contains("photo") && out.contains("total messages: 27"),
+        "{out}"
+    );
+}
+
+#[test]
+fn copy_dry_run_writes_no_state_and_copy_then_rerun_is_idempotent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let s = state.to_str().expect("path");
+    let base = [
+        "copy",
+        "--demo",
+        "--from",
+        "1",
+        "--to",
+        "5",
+        "--state-file",
+        s,
+    ];
+    let mut dry = base.to_vec();
+    dry.push("--dry-run");
+    let (r, out) = run_args(&dry, dir.path());
+    r.expect("dry run");
+    assert!(
+        out.contains("plan: 12 messages") && out.contains("by forward"),
+        "{out}"
+    );
+    assert!(!state.exists());
+
+    let (r, out) = run_args(&base, dir.path());
+    r.expect("copy");
+    assert!(
+        out.contains("finished: 12/12 done (12 forwarded, 0 re-uploaded, 0 failed)"),
+        "{out}"
+    );
+
+    let (r, out) = run_args(&base, dir.path());
+    r.expect("rerun");
+    assert!(out.contains("plan: 0 messages"), "{out}");
+}
+
+#[test]
+fn list_prints_one_line_per_unit_after_the_plan_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let s = state.to_str().expect("path");
+    let args = [
+        "copy",
+        "--demo",
+        "--from",
+        "1",
+        "--to",
+        "5",
+        "--state-file",
+        s,
+        "--dry-run",
+        "--list",
+    ];
+    let (r, out) = run_args(&args, dir.path());
+    r.expect("list");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("plan: 12 messages"), "{out}");
+    let units = lines.len() - 1;
+    assert!(
+        units >= 1 && lines[1..].iter().all(|l| l.contains(" bytes")),
+        "{out}"
+    );
+    assert!(!state.exists());
+}
+
+#[test]
+fn a_bad_report_extension_is_refused_before_the_run_and_a_good_one_is_written() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let s = state.to_str().expect("path");
+    let bad = dir.path().join("r.txt");
+    let bad_arg = bad.to_str().expect("path");
+    let base = [
+        "copy",
+        "--demo",
+        "--from",
+        "1",
+        "--to",
+        "5",
+        "--state-file",
+        s,
+    ];
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--report", bad_arg]);
+    let (r, _) = run_args(&args, dir.path());
+    assert!(r.expect_err("ext").to_string().contains(".json or .csv"));
+    assert!(!state.exists() && !bad.exists());
+
+    let good = dir.path().join("r.json");
+    let good_arg = good.to_str().expect("path");
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--report", good_arg]);
+    let (r, out) = run_args(&args, dir.path());
+    r.expect("copy with report");
+    assert!(out.contains("report written"), "{out}");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&good).expect("read")).expect("json");
+    assert_eq!(json["destination"], 5);
+    assert_eq!(json["outcome"], "finished");
+}
+
+#[test]
+fn a_date_range_and_the_limits_cut_the_plan_and_a_backwards_range_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let s = state.to_str().expect("path");
+    let plan_of = |extra: &[&str]| {
+        let mut args = vec![
+            "copy",
+            "--demo",
+            "--from",
+            "1",
+            "--to",
+            "5",
+            "--state-file",
+            s,
+            "--dry-run",
+        ];
+        args.extend_from_slice(extra);
+        run_args(&args, dir.path())
+    };
+    // The demo history is sent within the first day of 1970.
+    let (r, out) = plan_of(&["--since", "1970-01-01", "--until", "1970-01-01"]);
+    r.expect("whole day");
+    assert!(out.contains("plan: 12 messages"), "{out}");
+    let (r, out) = plan_of(&["--since", "1970-01-02"]);
+    r.expect("after");
+    assert!(out.contains("plan: 0 messages"), "{out}");
+    let (r, out) = plan_of(&["--max-messages", "5"]);
+    r.expect("max");
+    assert!(
+        out.contains("plan: 5 messages") && out.contains("7 by limit"),
+        "{out}"
+    );
+    let (r, out) = plan_of(&["--since", "1970-01-03", "--until", "1970-01-02"]);
+    let err = r.expect_err("backwards").to_string();
+    assert!(err.contains("after the end date"), "{err} {out}");
+    let (r, _) = plan_of(&["--since", "01.01.1970"]);
+    assert!(r.expect_err("format").to_string().contains("YYYY-MM-DD"));
+    assert!(!state.exists());
+}
+
+#[test]
+fn the_plan_line_counts_the_files_already_at_the_destination() {
+    let plan = plan::CopyPlan {
+        mode: Method::Forward,
+        entries: Vec::new(),
+        skipped_duplicates: 1,
+        skipped_expired: 2,
+        bytes: 0,
+        skipped_by_limit: 3,
+        skipped_present: 4,
+    };
+    let mut out = Vec::new();
+    print_plan(&mut out, &plan).expect("write");
+    assert_eq!(
+        String::from_utf8(out).expect("utf8"),
+        "plan: 0 messages (0 albums, 0 units) (0 bytes) by forward; skipped: 1 duplicates, 2 expired, 3 by limit, 4 at the destination\n"
+    );
+}
+
+#[test]
+fn only_the_chosen_kinds_move_and_a_restricted_chat_is_copied() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let s = state.to_str().expect("path");
+    let (r, out) = run_args(
+        &[
+            "copy",
+            "--demo",
+            "--from",
+            "3",
+            "--to",
+            "5",
+            "--kind",
+            "photo",
+            "--kind",
+            "video",
+            "--state-file",
+            s,
+        ],
+        dir.path(),
+    );
+    r.expect("copy");
+    assert!(
+        out.contains("plan: 5 messages")
+            && out.contains("by copy")
+            && out.contains("finished: 5/5 done (0 forwarded, 5 re-uploaded"),
+        "{out}"
+    );
+}
+
+#[test]
+fn bad_chats_and_kinds_are_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let args = |from: &'static str, to: &'static str| {
+        run_args(
+            &["copy", "--demo", "--from", from, "--to", to, "--dry-run"],
+            dir.path(),
+        )
+        .0
+    };
+    assert!(
+        args("1", "1")
+            .expect_err("same")
+            .to_string()
+            .contains("same chat")
+    );
+    assert!(
+        args("1", "77")
+            .expect_err("unknown")
+            .to_string()
+            .contains("unknown chat")
+    );
+    assert!(
+        args("4", "5")
+            .expect_err("secret")
+            .to_string()
+            .contains("secret")
+    );
+    let bad = Cli::try_parse_from([
+        "tgferry-cli",
+        "copy",
+        "--from",
+        "1",
+        "--to",
+        "2",
+        "--kind",
+        "nope",
+    ]);
+    assert!(bad.is_err());
+}
+
+#[test]
+fn without_demo_the_build_says_what_to_do() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (r, _) = run_args(&["list"], dir.path());
+    let text = r.expect_err("no client").to_string();
+    // Without the feature: no client in the build. With it: no keys yet. Neither touches the network.
+    assert!(
+        text.contains("--demo") || text.contains("tgferry-cli login"),
+        "{text}"
+    );
+}

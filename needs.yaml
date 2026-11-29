@@ -1,0 +1,30 @@
+# What tgferry needs, by context. Convention: HQ practices/needs-by-context.md (v1).
+# contexts: run | develop | test | ci | release.  level: required | optional.  Never a secret value.
+version: 1
+needs:
+  - {kind: tool, name: git, contexts: [develop, ci], level: required, why: version control and worktrees,
+     check: command, fix: install git}
+  - {kind: tool, name: just, min: "1.40", contexts: [develop, test, ci, release], level: required,
+     why: every command is a recipe, check: command, fix: install just (https://just.systems)}
+  - {kind: tool, name: cargo, pinned_by: rust/rust-toolchain.toml, contexts: [develop, test, ci, release],
+     level: required, why: builds and tests the Rust workspace, check: command, fix: install rustup (https://rustup.rs)}
+  - {kind: tool, name: prek, contexts: [develop, ci], level: required, why: runs the hooks of q-hooks,
+     check: command, fix: just setup-hooks}
+  - {kind: tool, name: uv, contexts: [develop, ci], level: required, why: runs scripts/needs.py, check: command,
+     fix: install uv (https://docs.astral.sh/uv/getting-started/installation/)}
+  - {kind: tool, name: pnpm, pinned_by: app/ui/pnpm-lock.yaml, contexts: [develop, test, ci, release], part: app,
+     level: required, why: "installs and checks the app's UI (q-check runs app-check)", check: command,
+     fix: install Node LTS and pnpm (corepack enable)}
+  - {kind: package, apt: [build-essential, pkg-config, libwebkit2gtk-4.1-dev, libgtk-3-dev, libayatana-appindicator3-dev, librsvg2-dev, libssl-dev, libxdo-dev, libdbus-1-dev, patchelf, xdg-utils], contexts: [ci, release],
+     part: app-shell, os: [linux], level: optional, why: "only the Tauri shell links WebKitGTK; the core, the CLI and the UI checks do not",
+     fallback: app-shell-check is skipped, check: package}
+  - {kind: tool, name: cargo-nextest, contexts: [develop, test], level: optional,
+     fallback: rust-test uses plain cargo test, why: faster test runner, check: command,
+     fix: cargo install cargo-nextest --locked}
+  - {kind: tool, name: cargo-deny, min: "0.16", contexts: [develop, ci], part: supply-chain, level: optional,
+     fallback: skip rust-deny locally, why: "advisories, licenses and bans for the Rust dependencies",
+     check: command, fix: cargo install cargo-deny --locked}
+  - {kind: network, hosts: [crates.io, static.crates.io, github.com, registry.npmjs.org], contexts: [develop, ci, release],
+     level: required, why: the first build fetches crates and packages; later builds work offline, check: none}
+  - {kind: network, hosts: [telegram.org], contexts: [run], level: required, part: telegram,
+     why: "the real transfer talks MTProto to Telegram's data centers (the demo mode needs none)", check: none}

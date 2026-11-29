@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.tsv text eol=lf
+# Parallel branches each add a line under `## [Unreleased]`: keep both sides' lines instead of a conflict (git's
+# built-in union driver; check the order after a merge). HQ B-261121-single-changelog-merge-conflicts.
+CHANGELOG.md merge=union

@@ -1,0 +1,499 @@
+:root {
+  --bg: #ffffff;
+  --fg: #1c1c1e;
+  --muted: #5c5c66;
+  --line: #d0d0d8;
+  --accent: #1f5fbf;
+  --accent-fg: #ffffff;
+  --danger: #a81d1d;
+  --danger-bg: #fdeaea;
+  --ok: #17692f;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181c;
+    --fg: #ececf0;
+    --muted: #a0a0ac;
+    --line: #3a3b44;
+    --accent: #6ea2ff;
+    --accent-fg: #0b1220;
+    --danger: #ff9b9b;
+    --danger-bg: #3a1f1f;
+    --ok: #7fd49a;
+  }
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  /* rem, not px: the browser's text-size setting changes the root size, and a px body font would ignore it (1.4.4). */
+  font: 0.9375rem/1.5 system-ui, sans-serif;
+}
+html {
+  /* Keep a focused or linked element clear of the sticky bar; App.vue sets --bar-h to the bar's real height. */
+  scroll-padding-top: calc(var(--bar-h, 9rem) + 0.5rem);
+}
+/* Sticky footer: the page is at least one window tall, so the footer sits at the bottom of a short screen and follows
+   the content on a long one (it is not fixed: at large text or on a phone a fixed bar would eat the screen). */
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+main {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+}
+/* The title, language and tabs: fixed at the top while the screen scrolls. */
+header.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+/* App.vue adds .tall when the bar would take over a big part of the window (large text, a phone on its side): it then
+   scrolls away with the page instead of covering it. */
+header.bar.tall {
+  position: static;
+}
+header.bar > * {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+header.bar h1 {
+  font-size: 1.25rem;
+  margin: 8px 0;
+}
+header.bar h1.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header.bar label {
+  display: inline;
+  margin-right: 6px;
+}
+nav[role="tablist"] {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+nav button {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--fg);
+  padding: 8px 12px;
+  min-height: 40px;
+  cursor: pointer;
+  font: inherit;
+}
+nav button:hover:not([aria-selected="true"]) {
+  border-color: transparent;
+  border-bottom-color: var(--line);
+}
+nav button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+button.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font: inherit;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+label {
+  display: block;
+  margin: 8px 0 2px;
+  color: var(--muted);
+}
+input,
+select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  min-width: min(16em, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* A fieldset's default min-width is its content's: at large text one wide child would push the page sideways. */
+fieldset {
+  min-width: 0;
+}
+.guide {
+  overflow-wrap: anywhere;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
+}
+td.num,
+th.num {
+  text-align: right;
+}
+.muted {
+  color: var(--muted);
+}
+/* Read by screen readers only (live regions, the "what" of a copy button). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.app-footer {
+  margin-top: auto;
+  padding: 8px 16px;
+  font-size: 0.85em;
+}
+.banner {
+  background: var(--danger-bg);
+  color: var(--danger);
+  padding: 6px 12px;
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+.error {
+  border: 1px solid var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.ok {
+  color: var(--ok);
+}
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+progress {
+  width: 100%;
+  height: 16px;
+}
+.guide code,
+code {
+  overflow-wrap: anywhere;
+  background: var(--line);
+  padding: 0 4px;
+  border-radius: 4px;
+}
+/* The small "Copy" button after a value in the guide; a touch target of 32 px, the value stays selectable. */
+.code-copy {
+  margin-left: 6px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 0.85em;
+  vertical-align: baseline;
+}
+.guide .code-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.guide .code-block pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+}
+.guide mark.placeholder {
+  background: transparent;
+  color: inherit;
+  outline: 1px dashed currentColor;
+  border-radius: 3px;
+}
+header.bar .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Icons: inline SVG in the text colour, aligned with the label next to them. */
+.icon {
+  flex: none;
+  vertical-align: -3px;
+}
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Buttons: at least 32 px tall (WCAG 2.5.8 asks 24), a visible border in both themes. */
+button {
+  font: inherit;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+button.primary {
+  border-color: var(--accent);
+}
+button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+fieldset.step {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px 12px;
+}
+fieldset.step legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+/* Search field with a leading magnifier (form-fields practice). */
+.search-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+.search-field .icon {
+  position: absolute;
+  left: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.search-field input {
+  padding-left: 32px;
+  min-width: min(22em, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* The "recent / results / searching" line keeps its height, so the list does not jump while it changes. */
+.picker-heading {
+  min-height: 1.5em;
+  margin: 6px 0;
+}
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+ul.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 22rem;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+ul.results li + li {
+  border-top: 1px solid var(--line);
+}
+/* One full-width row per chat: a 40 px target, wrapping text, the focus ring drawn inside the scroll box. */
+ul.results button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+ul.results button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+ul.results button:focus-visible {
+  outline-offset: -2px;
+}
+/* A password field with its reveal button (44 px target). */
+.reveal-field {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+  max-width: 100%;
+}
+.icon-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.reveal-field input {
+  min-width: 0;
+  flex: 1 1 16em;
+}
+.error:focus {
+  outline: 2px solid var(--danger);
+  outline-offset: 2px;
+}
+/* Step 3 takes focus programmatically when both chats are picked: show where the user is. */
+fieldset.step:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+main:focus {
+  outline: none;
+}
+/* A checkbox and its text on one line, the whole label clickable. */
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  color: var(--fg);
+}
+input[type="checkbox"] {
+  /* flex: none keeps the box 18 px when a long label wraps beside it (large text squeezed it to nothing). */
+  flex: none;
+  min-width: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+/* The plan list: one line per unit, a short scrolling box (focusable, so the keyboard can scroll it). */
+.plan-list {
+  max-height: 16em;
+  overflow: auto;
+  margin: 4px 0 8px;
+  padding: 8px 8px 8px 24px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-family: ui-monospace, monospace;
+  font-size: 0.9em;
+}
+/* Skip link: hidden until it gets keyboard focus. */
+.skip {
+  position: absolute;
+  left: 8px;
+  top: -40px;
+  z-index: 20;
+  background: var(--accent);
+  color: var(--accent-fg);
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+.skip:focus {
+  top: 8px;
+}
+/* A button whose call is out: a spinner before the label (the button stays focusable; the screen ignores repeat clicks). */
+button[aria-busy="true"]::before {
+  content: "";
+  width: 1em;
+  height: 1em;
+  margin-right: 6px;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* The status bar and activity panel come from @evocaslab/ui; its tokens take this app's colours. */
+:root {
+  --color-surface: var(--bg);
+  --color-ink: var(--fg);
+  --color-error: var(--danger);
+  --color-primary: var(--accent);
+  --ui-activity-border: var(--line);
+  --ui-activity-warning: var(--fg);
+  --focus-ring: 2px solid var(--accent);
+}
+/* The status bar is the last row of the sticky top bar, so it follows the bar's rule (it scrolls away only when the
+   bar would take over a short window). */
+.status-dock .ui-status-bar {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+/* The global text-field rule above (a 16em min-width, padding) must not reach the log's filter radios: a radio that
+   wide pushed the filter off a phone screen at 200 % text. */
+.ui-activity__radio {
+  min-width: 0;
+  padding: 0;
+}
+.activity-toggle.has-errors {
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+.activity-panel {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.activity-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

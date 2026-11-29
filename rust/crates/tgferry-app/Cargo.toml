@@ -1,0 +1,26 @@
+[package]
+name = "tgferry-app"
+description = "The API of the desktop app (Tauri shell): one command table, DTOs with generated TypeScript, texts and the guide. No UI code."
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false # an app, not a library: never on crates.io
+
+[features]
+# The real Telegram client (grammers) behind the window; without it only the demo account works.
+mtproto = ["tgferry-core/mtproto"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tgferry-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

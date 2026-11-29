@@ -1,0 +1,29 @@
+[package]
+name = "tgferry-cli"
+description = "The tgferry-cli command: list chats with media counts (dry run) and copy media, with resume."
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false # an app, not a library: never on crates.io
+
+[[bin]]
+name = "tgferry-cli"
+path = "src/main.rs"
+
+[features]
+# The real Telegram client (default: only --demo works, no network).
+mtproto = ["tgferry-core/mtproto"]
+
+[dependencies]
+clap.workspace = true
+rpassword.workspace = true
+serde_json.workspace = true
+tgferry-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

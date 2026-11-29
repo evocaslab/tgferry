@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="tgferry">
+  <!-- tgferry mark: a ferry that carries a message across the water (docs/brand.md). Not a Telegram logo and no paper
+       plane. Keep the 512 viewBox and the 64 unit margin so the generated icon sizes stay the same. Master of every
+       icon in app/src-tauri/icons and of app/ui/src/assets/logo.svg; colours from brand/brand.yaml. -->
+  <rect width="512" height="512" rx="112" fill="#0B5D63"/>
+  <!-- the cargo: a message bubble with three dots -->
+  <path d="M196 132h152a28 28 0 0 1 28 28v76a28 28 0 0 1-28 28H240l-36 32v-32h-8a28 28 0 0 1-28-28v-76a28 28 0 0 1 28-28z" fill="#F2B33D"/>
+  <circle cx="226" cy="198" r="14" fill="#0B5D63"/>
+  <circle cx="272" cy="198" r="14" fill="#0B5D63"/>
+  <circle cx="318" cy="198" r="14" fill="#0B5D63"/>
+  <!-- the ferry's hull -->
+  <path d="M88 296h336l-44 64H132z" fill="#FFFFFF"/>
+  <!-- the water -->
+  <path d="M96 400q40-24 80 0t80 0 80 0 80 0" fill="none" stroke="#7FD6D0" stroke-width="20" stroke-linecap="round"/>
+</svg>

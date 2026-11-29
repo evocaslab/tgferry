@@ -1,0 +1,795 @@
+//! Tests of `commands.rs`.
+
+use std::time::Duration;
+
+use serde_json::json;
+use tgferry_core::paths::AppPaths;
+
+use super::*;
+
+const ALL: [&str; 10] = [
+    "text",
+    "photo",
+    "video",
+    "document",
+    "voice_note",
+    "audio",
+    "sticker_gif",
+    "link",
+    "poll_or_location",
+    "other",
+];
+
+fn demo_app(dir: &std::path::Path) -> App {
+    App::with_delay(AppPaths::under(dir), true, Duration::ZERO)
+}
+
+fn call(app: &App, name: &str, v: Value) -> Value {
+    dispatch(app, name, v).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn code_of(app: &App, name: &str, v: Value) -> ErrorCode {
+    dispatch(app, name, v).expect_err(name).code
+}
+
+fn log_in(app: &App) {
+    call(app, "login_phone", json!({"phone": "+380501234567"}));
+    call(app, "login_code", json!({"secret": "12345"}));
+}
+
+fn preview(app: &App, from: i64, kinds: &[&str], copy: bool) -> Value {
+    call(
+        app,
+        "preview",
+        json!({"from": from, "kinds": kinds, "copy_without_label": copy}),
+    )
+}
+
+fn start(app: &App, from: i64, to: i64, kinds: &[&str]) -> Value {
+    call(
+        app,
+        "transfer_start",
+        json!({"from": from, "to": to, "kinds": kinds, "copy_without_label": false}),
+    )
+}
+
+fn field(v: &Value, key: &str) -> Value {
+    v[key].clone()
+}
+
+#[test]
+fn command_names_are_unique_snake_case() {
+    let mut names: Vec<_> = COMMANDS.iter().map(|c| c.name).collect();
+    names.sort_unstable();
+    let before = names.len();
+    names.dedup();
+    assert_eq!(before, names.len());
+    assert!(
+        names
+            .iter()
+            .all(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+    );
+}
+
+#[test]
+fn an_unknown_command_and_bad_arguments_are_coded_errors() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    assert_eq!(
+        code_of(&app, "nope", Value::Null),
+        ErrorCode::UnknownCommand
+    );
+    assert_eq!(
+        code_of(
+            &app,
+            "preview",
+            json!({"from": 1, "kinds": ["nonsense"], "copy_without_label": false})
+        ),
+        ErrorCode::Invalid
+    );
+}
+
+#[test]
+fn chats_and_previews_need_the_account_logged_in() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    assert_eq!(
+        code_of(&app, "chat_search", json!({"query": ""})),
+        ErrorCode::NotLoggedIn
+    );
+    assert_eq!(
+        code_of(
+            &app,
+            "preview",
+            json!({"from": 1, "kinds": ["text"], "copy_without_label": false})
+        ),
+        ErrorCode::NotLoggedIn
+    );
+}
+
+#[cfg(not(feature = "mtproto"))]
+#[test]
+fn real_mode_without_keys_asks_for_them_and_then_says_not_implemented() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = App::with_delay(AppPaths::under(dir.path()), false, Duration::ZERO);
+    let phone = json!({"phone": "+380000000000"});
+    assert_eq!(
+        code_of(&app, "login_phone", phone.clone()),
+        ErrorCode::NoCredentials
+    );
+    call(
+        &app,
+        "credentials_save",
+        json!({"api_id": 1, "api_hash": "abababababababab"}),
+    );
+    assert_eq!(
+        code_of(&app, "login_phone", phone),
+        ErrorCode::NotImplemented
+    );
+}
+
+#[test]
+fn one_login_with_2fa_then_chats_with_counts_per_type() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    call(&app, "login_phone", json!({"phone": "+380501234567"}));
+    assert_eq!(
+        code_of(&app, "login_code", json!({"secret": "00000"})),
+        ErrorCode::Telegram
+    );
+    let after = call(&app, "login_code", json!({"secret": "22222"}));
+    assert_eq!(after["state"], "password_needed");
+    let done = call(&app, "login_password", json!({"secret": "demo"}));
+    assert_eq!(done["state"], "logged_in");
+    assert_eq!(call(&app, "account", Value::Null)["state"], "logged_in");
+
+    let recent = call(&app, "chat_search", json!({"query": ""}));
+    assert_eq!(
+        (field(&recent, "found_by"), field(&recent, "min_query")),
+        (json!("recent"), json!(2))
+    );
+    let chats = recent["chats"].as_array().expect("array");
+    assert_eq!(chats.len(), 5);
+    let family = &chats[0];
+    assert_eq!(family["total"], 12);
+    assert_eq!(family["kinds"].as_array().map(Vec::len), Some(10));
+    let photos = family["kinds"]
+        .as_array()
+        .and_then(|k| k.iter().find(|r| r["kind"] == "photo"))
+        .expect("photo row");
+    assert_eq!(
+        (field(photos, "count"), field(photos, "bytes")),
+        (json!(3), json!(3000))
+    );
+
+    assert_eq!(call(&app, "logout", Value::Null)["state"], "logged_out");
+    assert_eq!(
+        code_of(&app, "chat_search", json!({"query": ""})),
+        ErrorCode::NotLoggedIn
+    );
+}
+
+#[test]
+fn the_preview_shows_counts_the_selection_and_the_mode() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+
+    let p = preview(&app, 1, &ALL, false);
+    assert_eq!(
+        (field(&p, "selected"), field(&p, "mode")),
+        (json!(12), json!("forward"))
+    );
+    assert_eq!(p["restricted"], false);
+
+    let media = preview(&app, 1, &["photo", "video"], false);
+    assert_eq!(
+        (field(&media, "selected"), field(&media, "selected_bytes")),
+        (json!(4), json!(8000))
+    );
+
+    let copy = preview(&app, 1, &["text"], true);
+    assert_eq!(
+        (field(&copy, "mode"), field(&copy, "restricted")),
+        (json!("copy"), json!(false))
+    );
+
+    let restricted = preview(&app, 3, &["photo"], false);
+    assert_eq!(
+        (field(&restricted, "mode"), field(&restricted, "restricted")),
+        (json!("copy"), json!(true))
+    );
+
+    let bad = |from: i64, kinds: &[&str]| {
+        code_of(
+            &app,
+            "preview",
+            json!({"from": from, "kinds": kinds, "copy_without_label": false}),
+        )
+    };
+    assert_eq!(bad(1, &[]), ErrorCode::NoKinds);
+    assert_eq!(bad(4, &["photo"]), ErrorCode::SecretChat);
+    assert_eq!(bad(77, &["photo"]), ErrorCode::UnknownChat);
+}
+
+#[test]
+fn the_preview_and_the_start_take_a_date_range_and_refuse_a_backwards_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    // The demo history is sent within the first day of 1970.
+    let ask = |name: &str, range: Value| {
+        let mut v = json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false});
+        v.as_object_mut()
+            .expect("object")
+            .extend(range.as_object().expect("range").clone());
+        dispatch(&app, name, v)
+    };
+    let day = ask(
+        "preview",
+        json!({"since": "1970-01-01", "until": "1970-01-01"}),
+    )
+    .expect("day");
+    assert_eq!(day["selected"], 12);
+    // The destination (chat 5) is named and empty: nothing is already there, and the field is in the answer.
+    assert_eq!(day["at_destination"], 0);
+    let after = ask("preview", json!({"since": "1970-01-02", "until": ""})).expect("after");
+    assert_eq!(after["selected"], 0);
+    let capped = ask("preview", json!({"max_messages": 5})).expect("capped");
+    assert_eq!(
+        (&capped["selected"], &capped["skipped_by_limit"]),
+        (&json!(5), &json!(7))
+    );
+    for name in ["preview", "transfer_start"] {
+        let backwards = ask(name, json!({"since": "1970-01-03", "until": "1970-01-02"}));
+        assert_eq!(backwards.expect_err(name).code, ErrorCode::BadDateRange);
+        let garbage = ask(name, json!({"since": "soon"}));
+        assert_eq!(garbage.expect_err(name).code, ErrorCode::BadDateRange);
+    }
+    ask(
+        "transfer_start",
+        json!({"until": "1970-01-01", "max_messages": 4}),
+    )
+    .expect("start");
+    app.wait_idle();
+    assert_eq!(call(&app, "transfer_status", Value::Null)["total"], 4);
+}
+
+#[test]
+fn the_plan_list_has_one_line_per_unit_and_follows_the_limits() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    assert_eq!(
+        code_of(
+            &app,
+            "plan_list",
+            json!({"from": 1, "kinds": ALL, "copy_without_label": false})
+        ),
+        ErrorCode::NotLoggedIn
+    );
+    log_in(&app);
+    let list = |extra: Value| {
+        let mut v = json!({"from": 1, "kinds": ALL, "copy_without_label": false});
+        v.as_object_mut()
+            .expect("object")
+            .extend(extra.as_object().expect("extra").clone());
+        dispatch(&app, "plan_list", v)
+    };
+    let all = list(json!({})).expect("list");
+    let units = all["units"].as_u64().expect("units");
+    assert_eq!(all["lines"].as_array().expect("lines").len() as u64, units);
+    assert_eq!(all["more"], 0);
+    let first = all["lines"][0].as_str().expect("line");
+    assert!(first.contains(" bytes"), "{first}");
+    // With the (empty) destination named the list reads its window and keeps the preview's counts.
+    let to_five = list(json!({"to": 5})).expect("with destination");
+    assert_eq!(to_five["units"], all["units"]);
+    let capped = list(json!({"max_messages": 2})).expect("capped");
+    assert!(capped["units"].as_u64().expect("units") <= 2);
+    assert_eq!(
+        code_of(
+            &app,
+            "plan_list",
+            json!({"from": 1, "kinds": [], "copy_without_label": false})
+        ),
+        ErrorCode::NoKinds
+    );
+    assert_eq!(
+        list(json!({"since": "1970-01-03", "until": "1970-01-02"}))
+            .expect_err("backwards")
+            .code,
+        ErrorCode::BadDateRange
+    );
+}
+
+#[test]
+fn a_report_is_saved_only_after_a_run_ended_under_a_plain_json_or_csv_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let save = |name: &str| dispatch(&app, "report_save", json!({"file_name": name}));
+    assert_eq!(
+        save("r.json").expect_err("none yet").code,
+        ErrorCode::NoReport
+    );
+    start(&app, 1, 5, &ALL);
+    app.wait_idle();
+    for bad in ["", "r.txt", "r", "../r.json", "sub/r.json", "..", ".json"] {
+        assert_eq!(
+            save(bad).expect_err(bad).code,
+            ErrorCode::BadReportName,
+            "{bad:?}"
+        );
+    }
+    let json_path = save("r.json").expect("json")["path"]
+        .as_str()
+        .expect("path")
+        .to_owned();
+    assert!(json_path.ends_with("r.json"), "{json_path}");
+    let text = std::fs::read_to_string(&json_path).expect("file");
+    let v: Value = serde_json::from_str(&text).expect("valid json");
+    assert_eq!(v["destination"], 5);
+    assert_eq!(v["outcome"], "finished");
+    assert_eq!(v["moved"].as_array().expect("moved").len(), 12);
+    let csv_path = save("r.csv").expect("csv")["path"]
+        .as_str()
+        .expect("path")
+        .to_owned();
+    let csv = std::fs::read_to_string(csv_path).expect("file");
+    assert!(csv.starts_with("section,message_id,album_first_id,detail"));
+    call(&app, "transfer_reset", Value::Null);
+    assert_eq!(save("r.json").expect_err("reset").code, ErrorCode::NoReport);
+}
+
+#[test]
+fn a_transfer_needs_two_different_real_chats_and_a_ticked_type() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let bad = |from: i64, to: i64, kinds: &[&str]| {
+        code_of(
+            &app,
+            "transfer_start",
+            json!({"from": from, "to": to, "kinds": kinds, "copy_without_label": false}),
+        )
+    };
+    assert_eq!(bad(1, 1, &["text"]), ErrorCode::SameChat);
+    assert_eq!(bad(1, 77, &["text"]), ErrorCode::UnknownChat);
+    assert_eq!(bad(4, 5, &["text"]), ErrorCode::SecretChat);
+    assert_eq!(bad(1, 4, &["text"]), ErrorCode::SecretChat);
+    assert_eq!(bad(1, 5, &[]), ErrorCode::NoKinds);
+}
+
+#[test]
+fn a_chat_moves_to_another_chat_of_the_same_account_and_resume_repeats_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    start(&app, 1, 5, &ALL);
+    app.wait_idle();
+    let status = call(&app, "transfer_status", Value::Null);
+    assert_eq!(status["state"], "finished");
+    assert_eq!(
+        (field(&status, "done"), field(&status, "total")),
+        (json!(12), json!(12))
+    );
+    assert_eq!(
+        (field(&status, "forwarded"), field(&status, "reuploaded")),
+        (json!(12), json!(0))
+    );
+
+    // A second run resumes from the state file: everything is already done.
+    call(&app, "transfer_resume", Value::Null);
+    app.wait_idle();
+    let again = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&again, "state"), field(&again, "forwarded")),
+        (json!("finished"), json!(0))
+    );
+}
+
+#[test]
+fn only_the_ticked_types_move_and_a_restricted_chat_is_copied() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    start(&app, 3, 5, &["photo", "video"]);
+    app.wait_idle();
+    let status = call(&app, "transfer_status", Value::Null);
+    assert_eq!(status["state"], "finished");
+    // Chat 3 has 3 photos and 2 videos among 7 messages; the restricted chat is copied, never forwarded.
+    assert_eq!(
+        (
+            field(&status, "total"),
+            field(&status, "reuploaded"),
+            field(&status, "forwarded")
+        ),
+        (json!(5), json!(5), json!(0))
+    );
+}
+
+#[test]
+fn pause_stops_the_transfer_and_resume_finishes_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = App::with_delay(AppPaths::under(dir.path()), true, Duration::from_millis(20));
+    log_in(&app);
+    start(&app, 1, 5, &ALL);
+    call(&app, "transfer_pause", Value::Null);
+    app.wait_idle();
+    let paused = call(&app, "transfer_status", Value::Null);
+    assert_eq!(paused["state"], "paused");
+    assert!(paused["done"].as_u64().unwrap_or(99) < 12);
+    call(&app, "transfer_resume", Value::Null);
+    app.wait_idle();
+    let done = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&done, "state"), field(&done, "done")),
+        (json!("finished"), json!(12))
+    );
+}
+
+#[test]
+fn logging_out_and_in_again_works_and_the_status_carries_progress_numbers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    call(&app, "logout", Value::Null);
+    assert_eq!(call(&app, "account", Value::Null)["state"], "logged_out");
+    log_in(&app);
+    start(&app, 3, 5, &["photo", "video"]);
+    app.wait_idle();
+    let s = call(&app, "transfer_status", Value::Null);
+    assert_eq!(s["state"], "finished");
+    assert_eq!(
+        (field(&s, "skipped"), field(&s, "already_done")),
+        (json!(0), json!(0))
+    );
+    assert_eq!(field(&s, "bytes_done"), field(&s, "bytes_total"));
+    assert!(s["bytes_total"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(s["eta_seconds"], Value::Null);
+    // Running it again finds everything moved already.
+    call(&app, "transfer_resume", Value::Null);
+    app.wait_idle();
+    let again = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&again, "already_done"), field(&again, "forwarded")),
+        (json!(5), json!(0))
+    );
+}
+
+#[test]
+fn stay_logged_in_is_a_saved_setting_and_off_forgets_the_session_at_the_next_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    assert_eq!(call(&app, "settings", Value::Null)["stay_logged_in"], true);
+    let saved = call(&app, "settings_save", json!({"stay_logged_in": false}));
+    assert_eq!(saved["stay_logged_in"], false);
+
+    let paths = AppPaths::under(dir.path());
+    paths.ensure().expect("folders");
+    std::fs::create_dir_all(paths.data.join("sessions")).expect("sessions folder");
+    std::fs::write(paths.session_file(), b"x").expect("fake session");
+    let _kept_while_demo = demo_app(dir.path());
+    assert!(paths.session_file().exists());
+    let _real = App::with_delay(paths.clone(), false, Duration::ZERO);
+    assert!(!paths.session_file().exists());
+
+    call(&app, "settings_save", json!({"stay_logged_in": true}));
+    std::fs::write(paths.session_file(), b"x").expect("fake session");
+    let _again = App::with_delay(paths.clone(), false, Duration::ZERO);
+    assert!(paths.session_file().exists());
+}
+
+fn ids_of(found: &Value) -> Vec<i64> {
+    found["chats"].as_array().map_or_else(Vec::new, |c| {
+        c.iter().filter_map(|r| r["id"].as_i64()).collect()
+    })
+}
+
+#[test]
+fn the_pickers_search_by_title_reference_or_short_text_and_a_miss_is_empty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let search = |q: &str| call(&app, "chat_search", json!({ "query": q }));
+    let by_title = search("old fr");
+    assert_eq!(
+        (field(&by_title, "found_by"), ids_of(&by_title)),
+        (json!("search"), vec![2])
+    );
+    let by_link = search("https://t.me/archive_chat");
+    assert_eq!(
+        (field(&by_link, "found_by"), ids_of(&by_link)),
+        (json!("reference"), vec![5])
+    );
+    let by_id = search("3");
+    assert_eq!(by_id["chats"][0]["protected"], true);
+    let short = search("a");
+    assert_eq!(short["found_by"], "too_short");
+    assert!(ids_of(&short).contains(&5));
+    assert_eq!(ids_of(&search("@nobody_here")), Vec::<i64>::new());
+    assert_eq!(ids_of(&search("two words")), Vec::<i64>::new());
+}
+
+fn texts_of(page: &Value) -> Vec<(String, String)> {
+    page["events"].as_array().map_or_else(Vec::new, |events| {
+        events
+            .iter()
+            .map(|e| {
+                (
+                    e["text"].as_str().unwrap_or_default().to_owned(),
+                    e["phase"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    })
+}
+
+fn has(page: &Value, text: &str, phase: &str) -> bool {
+    texts_of(page).contains(&(text.to_owned(), phase.to_owned()))
+}
+
+#[test]
+fn the_activity_shows_connecting_login_steps_and_the_transfer_without_secrets() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    let empty = call(&app, "activity", json!({"since": 0}));
+    assert_eq!(empty["connection"], "not_connected");
+    assert_eq!(empty["current"], Value::Null);
+    assert_eq!(empty["events"], json!([]));
+
+    log_in(&app);
+    start(&app, 1, 5, &ALL);
+    app.wait_idle();
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert_eq!(page["connection"], "connected");
+    assert_eq!(page["login"], "logged_in");
+    assert_eq!(page["current"], Value::Null, "nothing runs any more");
+    for (text, phase) in [
+        ("activity.connect", "start"),
+        ("activity.connect.demo", "ok"),
+        ("activity.login.code_request", "start"),
+        ("activity.login.code_sent", "ok"),
+        ("activity.login.done", "ok"),
+        ("activity.transfer.started", "ok"),
+        ("activity.transfer.planned", "progress"),
+        ("activity.transfer.finished", "ok"),
+    ] {
+        assert!(
+            has(&page, text, phase),
+            "{text} {phase} in {:?}",
+            texts_of(&page)
+        );
+    }
+    let json = page.to_string();
+    assert!(!json.contains("+380501234567"), "no phone number");
+    assert!(!json.contains("12345\""), "no login code");
+    // Polled reads are not news.
+    call(&app, "transfer_status", Value::Null);
+    call(&app, "account", Value::Null);
+    let next = page["next"].clone();
+    let later = call(&app, "activity", json!({"since": next}));
+    assert_eq!(later["events"], json!([]));
+}
+
+#[test]
+fn a_failed_command_is_an_error_event_with_its_code_and_detail() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    call(&app, "logout", Value::Null);
+    assert_eq!(
+        code_of(&app, "chat_search", json!({"query": ""})),
+        ErrorCode::NotLoggedIn
+    );
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert_eq!(page["login"], "logged_out");
+    let last = page["events"]
+        .as_array()
+        .and_then(|e| e.last())
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(last["kind"], "chats");
+    assert_eq!(last["phase"], "error");
+    assert_eq!(last["code"], "not_logged_in");
+    assert_eq!(last["args"], json!(["not_logged_in"]));
+    assert_eq!(last["detail"], "log in first");
+    // The start and the error share one operation; the reconnect after the logout is its own one in between.
+    let events = page["events"].as_array().cloned().unwrap_or_default();
+    let same_op: Vec<_> = events
+        .iter()
+        .filter(|e| e["op"] == last["op"])
+        .map(|e| e["phase"].clone())
+        .collect();
+    assert_eq!(same_op, vec![json!("start"), json!("error")]);
+    assert_eq!(events[events.len() - 2]["text"], "activity.connect.demo");
+}
+
+#[test]
+fn a_session_that_cannot_open_shows_a_failed_connection() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let factory: crate::session::Factory =
+        Box::new(|_| Err(ApiError::new(ErrorCode::Telegram, "network unreachable")));
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    assert_eq!(
+        code_of(&app, "login_phone", json!({"phone": "+380501234567"})),
+        ErrorCode::Telegram
+    );
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert_eq!(page["connection"], "failed");
+    assert!(has(&page, "activity.connect", "start"));
+    assert!(has(&page, "activity.failed", "error"));
+    assert!(!page.to_string().contains("+380501234567"));
+}
+
+#[test]
+fn a_flood_wait_on_search_is_its_own_coded_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let factory: crate::session::Factory = Box::new(|_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        fake.script
+            .push_back(tgferry_core::traits::TransferError::FloodWait { seconds: 9 });
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    log_in(&app);
+    assert_eq!(
+        code_of(&app, "chat_search", json!({"query": ""})),
+        ErrorCode::FloodWait
+    );
+    assert_eq!(
+        ids_of(&call(&app, "chat_search", json!({"query": ""}))).len(),
+        5
+    );
+}
+
+#[test]
+fn a_chat_the_account_is_not_in_is_shown_marked_but_is_never_a_source_or_destination() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let factory: crate::session::Factory = Box::new(|_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        fake.add_stranger(
+            77,
+            "Family recipes",
+            tgferry_core::model::ChatKind::Channel,
+            2,
+        );
+        fake.add_stranger(
+            78,
+            "Family stranger",
+            tgferry_core::model::ChatKind::Private,
+            1,
+        );
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    log_in(&app);
+    let found = call(&app, "chat_search", json!({"query": "family"}));
+    let marks: Vec<(Value, Value)> = found["chats"]
+        .as_array()
+        .expect("chats")
+        .iter()
+        .map(|c| (field(c, "id"), field(c, "member")))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (json!(1), json!(true)),
+            (json!(77), json!(false)),
+            (json!(78), json!(false))
+        ]
+    );
+    let start_code = |from: i64, to: i64| {
+        code_of(
+            &app,
+            "transfer_start",
+            json!({"from": from, "to": to, "kinds": ["photo"], "copy_without_label": false}),
+        )
+    };
+    assert_eq!(
+        start_code(1, 78),
+        ErrorCode::NotMember,
+        "a stranger as destination"
+    );
+    assert_eq!(
+        start_code(77, 5),
+        ErrorCode::NotMember,
+        "a channel never joined as source"
+    );
+    assert_eq!(
+        code_of(
+            &app,
+            "preview",
+            json!({"from": 77, "kinds": ["photo"], "copy_without_label": false})
+        ),
+        ErrorCode::NotMember
+    );
+    assert_eq!(call(&app, "transfer_status", Value::Null)["state"], "idle");
+}
+
+#[test]
+fn a_chat_list_without_counts_says_so_and_the_preview_reads_the_chat() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let factory: crate::session::Factory = Box::new(|_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        for c in &mut fake.chats {
+            c.content = tgferry_core::model::ContentStats::default();
+        }
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, false, Duration::ZERO);
+    log_in(&app);
+    let chats = call(&app, "chat_search", json!({"query": ""}));
+    let first = &chats["chats"][0];
+    assert_eq!(
+        (field(first, "counted"), field(first, "total")),
+        (json!(false), json!(0))
+    );
+    let p = preview(&app, 1, &ALL, false);
+    assert_eq!(p["selected"], 12);
+}
+
+#[test]
+fn deleting_needs_a_finished_transfer_and_the_confirmed_count() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    assert_eq!(
+        code_of(&app, "delete_preview", Value::Null),
+        ErrorCode::NotFinished
+    );
+    assert_eq!(
+        code_of(&app, "delete_run", json!({"confirm_count": 0})),
+        ErrorCode::NotFinished
+    );
+    start(&app, 3, 5, &["photo", "video"]);
+    app.wait_idle();
+
+    let info = call(&app, "delete_preview", Value::Null);
+    assert_eq!(
+        (field(&info, "count"), field(&info, "title")),
+        (json!(5), json!("Protected channel"))
+    );
+    assert_eq!(
+        code_of(&app, "delete_run", json!({"confirm_count": 4})),
+        ErrorCode::ConfirmMismatch
+    );
+    // Nothing was deleted by the refused call.
+    assert_eq!(call(&app, "delete_preview", Value::Null)["count"], 5);
+
+    let done = call(&app, "delete_run", json!({"confirm_count": 5}));
+    assert_eq!(
+        (
+            field(&done, "requested"),
+            field(&done, "deleted"),
+            field(&done, "failed")
+        ),
+        (json!(5), json!(5), json!(0))
+    );
+    assert_eq!(call(&app, "delete_preview", Value::Null)["count"], 0);
+    // Only the ticked types went: the other messages of the chat are still there.
+    let listing = call(&app, "chat_search", json!({"query": "protected"}));
+    assert_eq!(ids_of(&listing), vec![3]);
+    assert_eq!(listing["chats"][0]["total"], 2);
+}
+
+#[test]
+fn credentials_are_saved_and_never_returned() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    let info = call(
+        &app,
+        "credentials_save",
+        json!({"api_id": 7, "api_hash": "abababababababab"}),
+    );
+    assert_eq!(info, json!({"configured": true, "api_id": 7}));
+    assert!(!info.to_string().contains("abababababababab"));
+    assert_eq!(
+        code_of(
+            &app,
+            "credentials_save",
+            json!({"api_id": 7, "api_hash": "x"})
+        ),
+        ErrorCode::Invalid
+    );
+}

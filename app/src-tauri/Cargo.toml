@@ -1,0 +1,58 @@
+# The desktop shell: a window around the Vue UI and one #[tauri::command], `call`, that looks the name up in
+# tgferry_app::commands::COMMANDS. A workspace of its own (not in rust/): the Tauri toolchain and its system
+# libraries (webkit2gtk) are not needed by the core, the CLI and their tests.
+[package]
+name = "tgferry"
+description = "tgferry desktop app: ferries messages between two chats of one Telegram account (Tauri 2 + Vue 3)."
+version = "0.2.5"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The window's binary: `tgferry` (`tgferry.exe`), the one file in the release archive. The command line is `tgferry-cli`.
+[[bin]]
+name = "tgferry"
+path = "src/main.rs"
+
+[workspace]
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+# The real Telegram client behind the window (slow build, never run in CI tests). Without it the app is demo-only.
+mtproto = ["tgferry-app/mtproto"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tgferry-app = { path = "../../rust/crates/tgferry-app" }
+tgferry-core = { path = "../../rust/crates/tgferry-core" }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+print_stdout = "deny"
+
+# Less debug info in dev builds: line tables for our crates (backtraces keep file:line), none for dependencies
+# (HQ practices/rust-build-times.md).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# A shipped desktop app: smallest binary, slowest link. No `panic = "abort"`: `spawn_blocking` and thread join
+# results in the app crates report a panic as an error instead of killing the window.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

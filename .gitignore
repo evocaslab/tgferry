@@ -1,0 +1,28 @@
+.idea/
+.worktrees/
+dist/
+rust/target/
+rust/target-*/
+node_modules/
+app/ui/dist/
+# Browser-check output: screenshots per browser, Playwright traces.
+app/ui/e2e-shots/
+app/ui/test-results/
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# Secrets and personal data: never committed.
+# Sessions, api keys, transfer state and logs normally live in the OS app folders, outside the repo;
+# these patterns catch a copy made by hand or a TGFERRY_HOME inside the checkout.
+data/
+sessions/
+*.session
+*.session-journal
+credentials.yaml
+credentials.*
+config.yaml
+.env
+.env.*
+*.log
+*.sqlite
+*.sqlite3

@@ -1,0 +1,48 @@
+# Brand source of truth for tgferry, an app of EvoCASLab. Prose and rules: ../docs/brand.md. The mark is
+# ../assets/logo.svg (the master of every app icon).
+schema: 1
+
+languages:
+  - {code: uk, label: Укр, name: Українська}
+  - {code: en, label: Eng, name: English}
+default_language: uk
+
+name:
+  uk: tgferry
+  en: tgferry
+tagline:
+  uk: Переправляє повідомлення між вашими чатами.
+  en: Ferries messages between your chats.
+mission:
+  uk: Дає власнику акаунта Telegram перенести повідомлення одного типу з одного свого чату в інший, з попереднім переглядом, відновленням після зупинки і без передачі ключів чи сесії комусь іще.
+  en: Lets the owner of a Telegram account move messages of chosen types from one of their chats to another, with a preview first, resume after a stop, and without handing keys or the session to anyone else.
+vision:
+  uk: Перенести роки фото, відео й файлів між чатами так само просто й безпечно, як переглянути їх.
+  en: Moving years of photos, videos and files between chats is as plain and safe as looking at them.
+
+# Deep teal water, a warm amber cargo. Not Telegram's blue: tgferry is not a Telegram product.
+roles:
+  paper:      {light: "#F4F8F8", dark: "#0C1A1B", meaning: {uk: Тло сторінки, en: Page background}}
+  surface:    {light: "#FFFFFF", dark: "#132526", meaning: {uk: "Картки, поля", en: "Cards, inputs"}}
+  ink:        {light: "#102324", dark: "#E4F0F0", meaning: {uk: Основний текст, en: Body text}}
+  muted:      {light: "#48605F", dark: "#A3BAB9", meaning: {uk: Другорядний текст, en: Secondary text}}
+  primary:    {light: "#0B5D63", dark: "#5CC8C2", meaning: {uk: "Акцент: посилання, кнопки", en: "The accent: links, buttons"}}
+  on-primary: {light: "#FFFFFF", dark: "#062022", meaning: {uk: Текст на акценті, en: Text on the accent}}
+  cargo:      {light: "#F2B33D", dark: "#F2B33D", meaning: {uk: "Вантаж у знаку, декоративний", en: "The cargo in the mark, decorative"}}
+  focus:      {light: "#102324", dark: "#E4F0F0", meaning: {uk: Рамка фокусу, en: Keyboard focus ring}}
+
+pairs:
+  - {fg: ink, bg: paper, kind: text, level: aaa, use: Body text on the page}
+  - {fg: muted, bg: paper, kind: text, level: aa, use: Secondary text on the page}
+  - {fg: primary, bg: paper, kind: text, level: aa, use: Link on the page}
+  - {fg: on-primary, bg: primary, kind: text, level: aa, use: Button label on the accent}
+  - {fg: focus, bg: paper, kind: ui, level: aa, use: Focus ring on the page}
+
+fonts:
+  body:
+    family: system-ui
+    fallback: [Segoe UI, Roboto, Noto Sans, sans-serif]
+    note: A desktop app renders in the platform font.
+
+assets:
+  - {path: ../assets/logo.svg, role: mark, note: "A ferry carrying a message bubble over the water; the app icon master"}

@@ -1,0 +1,31 @@
+[package]
+name = "tgferry-core"
+description = "Move chat content between two chats of one Telegram account: plan, content filter, dedupe, resume, rate-limit backoff and the transfer loop, behind an Account trait."
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false # an app, not a library: never on crates.io
+
+[features]
+# The real MTProto client (grammers). Off by default: the gate and every test run without the network or its build cost.
+mtproto = ["dep:grammers-client", "dep:grammers-session", "dep:tokio"]
+
+[dependencies]
+directories.workspace = true
+grammers-client = { version = "0.12", optional = true }
+grammers-session = { version = "0.12", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"], optional = true }
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

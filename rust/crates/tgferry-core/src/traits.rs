@@ -1,0 +1,151 @@
+//! What the transfer needs from Telegram, as traits. The real `MTProto` client and the test fakes both implement them.
+
+use crate::chat_ref;
+use crate::model::{ChatId, ChatInfo, ContentStats, Message, MessageId};
+
+/// Why one Telegram call failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransferError {
+    /// `FLOOD_WAIT_x`: Telegram asks to wait `seconds` before the next call.
+    #[error("flood wait: {seconds} s")]
+    FloodWait {
+        /// Seconds Telegram asked for.
+        seconds: u32,
+    },
+    /// The chat has "restrict saving content" on: forwarding is refused.
+    #[error("forwarding is restricted in this chat")]
+    ForwardRestricted,
+    /// The media expired on the server.
+    #[error("the media expired")]
+    Expired,
+    /// A network or server hiccup; worth retrying.
+    #[error("temporary failure: {0}")]
+    Transient(String),
+    /// This message cannot be copied by download and re-send (a poll, a location, a contact): not retried, reported.
+    #[error("cannot be copied: {0}")]
+    Unsupported(String),
+    /// Nothing to retry: bad session, banned, logic error.
+    #[error("fatal: {0}")]
+    Fatal(String),
+}
+
+/// How many of the newest messages of the destination chat a plan reads to skip what is already there. A bounded
+/// window keeps a big destination from costing hundreds of requests; a file older than the window is not found, so it
+/// is moved again (the same as before this check existed).
+pub const DESTINATION_WINDOW: usize = 2000;
+
+/// Result of one Telegram call.
+pub type CallResult<T> = Result<T, TransferError>;
+
+/// The one logged-in account. Its chats are both the sources and the destinations of a transfer.
+pub trait Account {
+    /// Every dialog with its counts per content kind (dry run: reads message metadata, downloads nothing). On a big
+    /// account this is many requests: the pickers use [`Account::recent_chats`] and [`Account::search_chats`].
+    fn chats(&mut self) -> CallResult<Vec<ChatInfo>>;
+    /// The first `limit` dialogs in Telegram's order (pinned first, then the latest activity). The real client asks
+    /// for one page; the default takes them from [`Account::chats`].
+    fn recent_chats(&mut self, limit: usize) -> CallResult<Vec<ChatInfo>> {
+        let mut chats = self.chats()?;
+        chats.truncate(limit);
+        Ok(chats)
+    }
+    /// At most `limit` chats whose title or username contains `query`, searched on the server (the real client: one
+    /// `contacts.search` request, which also finds public chats outside the dialogs). The default searches
+    /// [`Account::chats`] locally.
+    fn search_chats(&mut self, query: &str, limit: usize) -> CallResult<Vec<ChatInfo>> {
+        let chats = self.chats()?;
+        Ok(chat_ref::search(&chats, query)
+            .into_iter()
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+    /// All messages of one chat, oldest first.
+    fn messages(&mut self, chat: ChatId) -> CallResult<Vec<Message>>;
+    /// The newest `limit` messages of one chat, oldest first: a bounded window onto a history, read to see what a
+    /// destination already holds (see [`DESTINATION_WINDOW`]). The default takes the tail of [`Account::messages`]; the
+    /// real client asks Telegram for just that many, newest first.
+    fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {
+        let mut all = self.messages(chat)?;
+        let cut = all.len().saturating_sub(limit);
+        all.drain(..cut);
+        Ok(all)
+    }
+    /// Count and size per content kind of one chat. The default reads the whole history; a client whose
+    /// [`Account::chats`] already carries counts may answer cheaper.
+    fn chat_content(&mut self, chat: ChatId) -> CallResult<ContentStats> {
+        let mut stats = ContentStats::default();
+        for m in self.messages(chat)? {
+            stats.add(m.kind, m.size);
+        }
+        Ok(stats)
+    }
+    /// The chat a user-typed reference names (id, `@username`, `t.me` link): validated before a run. The default
+    /// looks in [`Account::chats`]; a client may also resolve a public username that is not among the dialogs.
+    fn resolve(&mut self, reference: &str) -> CallResult<ChatInfo> {
+        let parsed = chat_ref::parse(reference).ok_or_else(|| {
+            TransferError::Unsupported("not an id, a username or a t.me link".to_owned())
+        })?;
+        let chats = self.chats()?;
+        chat_ref::find(&chats, &parsed)
+            .cloned()
+            .ok_or_else(|| TransferError::Unsupported("no such chat in this account".to_owned()))
+    }
+    /// The current row of a chat already seen (its kind, "restrict saving content" and membership may have changed
+    /// since a picker showed it), asked before a transfer starts. The default resolves the id again; the real client
+    /// asks Telegram for this one peer instead of answering from its cache.
+    fn fresh_chat(&mut self, chat: ChatId) -> CallResult<ChatInfo> {
+        self.resolve(&chat.to_string())
+    }
+    /// Delete messages of `chat` for good (both sides where Telegram allows). Cannot be undone; the caller asks the
+    /// user first and passes only messages it verified in the destination.
+    fn delete_messages(&mut self, chat: ChatId, messages: &[MessageId]) -> CallResult<()>;
+    /// The file of one message (empty for a message without a file).
+    fn download(&mut self, message: &Message) -> CallResult<Vec<u8>>;
+    /// Forward `messages` of `from` to `to` on Telegram's servers, without downloading (the source label stays).
+    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()>;
+    /// Send one message as a copy (text, or the downloaded file) to `to`, without the source label.
+    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()>;
+    /// Send the `items` (a message and its downloaded file each, in the original order, 2 to
+    /// [`crate::model::ALBUM_MAX`]) to `to` as one album, each caption on the item it came from. All or nothing: on an
+    /// error no part of the album was sent, so the caller retries the whole album.
+    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::FakeAccount;
+    use crate::model::ContentKind;
+
+    #[test]
+    fn the_default_resolve_finds_an_id_or_a_username_among_the_chats() {
+        let mut account = FakeAccount::demo();
+        assert_eq!(account.resolve("t.me/archive_chat").map(|c| c.id), Ok(5));
+        assert_eq!(
+            account.resolve("3").map(|c| c.title),
+            Ok("Protected channel".to_owned())
+        );
+        assert!(matches!(
+            account.resolve("@nobody_here"),
+            Err(TransferError::Unsupported(_))
+        ));
+        assert!(matches!(
+            account.resolve("two words"),
+            Err(TransferError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn the_default_chat_content_sums_the_history_per_kind() {
+        let mut account = FakeAccount::demo();
+        let chats = account.chats().expect("chats");
+        for chat in &chats {
+            let counted = account.chat_content(chat.id).expect("content");
+            assert_eq!(counted.total(), chat.content.total(), "{}", chat.title);
+            for kind in ContentKind::ALL {
+                assert_eq!(counted.get(kind).count, chat.content.get(kind).count);
+            }
+        }
+    }
+}

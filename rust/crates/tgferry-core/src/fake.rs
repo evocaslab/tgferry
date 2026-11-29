@@ -1,0 +1,462 @@
+//! In-memory Telegram: one [`Account`] with several chats and scripted failures. No network. Used by the tests, the
+//! CLI's `--demo` and the app's demo mode.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use crate::chat_ref::ChatRef;
+use crate::login::{Login, LoginStep};
+use crate::model::{
+    ALBUM_MAX, ChatId, ChatInfo, ChatKind, ContentKind, ContentStats, Message, MessageId, Reach,
+    is_member,
+};
+use crate::traits::{Account, CallResult, TransferError};
+
+/// A fake login: any phone with 5 or more characters; code `00000` is wrong, code `22222` asks for the 2FA password,
+/// which is `demo`; every other code logs in.
+#[derive(Debug, Clone, Copy)]
+pub struct DemoLogin {
+    step: LoginStep,
+}
+
+impl Default for DemoLogin {
+    fn default() -> Self {
+        Self {
+            step: LoginStep::NeedPhone,
+        }
+    }
+}
+
+impl Login for DemoLogin {
+    fn request_code(&mut self, phone: &str) -> CallResult<LoginStep> {
+        if phone.trim().chars().count() < 5 {
+            return Err(TransferError::Fatal("PHONE_NUMBER_INVALID".to_owned()));
+        }
+        self.step = LoginStep::NeedCode;
+        Ok(self.step)
+    }
+
+    fn submit_code(&mut self, code: &str) -> CallResult<LoginStep> {
+        if self.step != LoginStep::NeedCode {
+            return Err(TransferError::Fatal("no code was requested".to_owned()));
+        }
+        self.step = match code.trim() {
+            "00000" => return Err(TransferError::Fatal("PHONE_CODE_INVALID".to_owned())),
+            "22222" => LoginStep::NeedPassword,
+            _ => LoginStep::Done,
+        };
+        Ok(self.step)
+    }
+
+    fn submit_password(&mut self, password: &str) -> CallResult<LoginStep> {
+        if self.step != LoginStep::NeedPassword {
+            return Err(TransferError::Fatal("no password was requested".to_owned()));
+        }
+        // bulwark:ignore rust-password-compare the offline demo fake documents "demo" as its 2FA password; no real account
+        if password != "demo" {
+            return Err(TransferError::Fatal("PASSWORD_HASH_INVALID".to_owned()));
+        }
+        self.step = LoginStep::Done;
+        Ok(self.step)
+    }
+
+    fn step(&self) -> LoginStep {
+        self.step
+    }
+
+    fn sign_out(&mut self) -> CallResult<()> {
+        self.step = LoginStep::NeedPhone;
+        Ok(())
+    }
+}
+
+/// One send the account accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    /// A server-side forward.
+    Forwarded {
+        /// Source chat.
+        from: ChatId,
+        /// Messages.
+        messages: Vec<MessageId>,
+        /// Destination chat.
+        to: ChatId,
+    },
+    /// A copy without the source label.
+    Copied {
+        /// Source chat of the message.
+        chat: ChatId,
+        /// Message id in the source chat.
+        message: MessageId,
+        /// Bytes sent.
+        len: usize,
+        /// Destination chat.
+        to: ChatId,
+    },
+    /// An album sent as one unit, in the order given.
+    Album {
+        /// Destination chat.
+        to: ChatId,
+        /// The items, in order.
+        items: Vec<AlbumItem>,
+    },
+}
+
+/// One item of a sent album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumItem {
+    /// Source chat of the message.
+    pub chat: ChatId,
+    /// Message id in the source chat.
+    pub message: MessageId,
+    /// Bytes sent.
+    pub len: usize,
+    /// The caption it carried.
+    pub caption: Option<String>,
+}
+
+/// The size of one fake message of `kind`.
+const fn size_of(kind: ContentKind) -> u64 {
+    match kind {
+        ContentKind::Photo => 1000,
+        ContentKind::Video => 5000,
+        ContentKind::Document => 2000,
+        ContentKind::VoiceNote => 300,
+        ContentKind::Audio => 3000,
+        ContentKind::StickerGif => 100,
+        ContentKind::Text
+        | ContentKind::Link
+        | ContentKind::PollOrLocation
+        | ContentKind::Other => 0,
+    }
+}
+
+/// A fake account: chats and messages in, sends recorded, failures scripted.
+#[derive(Debug, Clone, Default)]
+pub struct FakeAccount {
+    /// Dialogs, listed with counts computed from `messages`.
+    pub chats: Vec<ChatInfo>,
+    /// Chats outside the dialogs (`member: false`), found only by the server search and by reference.
+    pub strangers: Vec<ChatInfo>,
+    /// Strangers the user named by `@username` (a person or a bot to write to): from then on members.
+    pub named: BTreeSet<ChatId>,
+    /// Messages per chat.
+    pub messages: BTreeMap<ChatId, Vec<Message>>,
+    /// Failures handed out by the next calls (one per call, front first), whatever the call.
+    pub script: VecDeque<TransferError>,
+    /// Sends the account accepted.
+    pub sent: Vec<Sent>,
+    /// Chats whose forward is refused (as `restrict saving content` does).
+    pub forward_refused: BTreeSet<ChatId>,
+    /// Deletions the account accepted, in order.
+    pub deleted: Vec<(ChatId, Vec<MessageId>)>,
+    /// Requests counted per call, so a test sees how often "Telegram" was asked.
+    pub calls: Calls,
+}
+
+/// How many times each listing call reached the fake account.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Calls {
+    /// [`Account::chats`]: the full dialog list.
+    pub chats: usize,
+    /// [`Account::recent_chats`]: one page of dialogs.
+    pub recent: usize,
+    /// [`Account::search_chats`]: one server search.
+    pub search: usize,
+    /// [`Account::resolve`].
+    pub resolve: usize,
+    /// [`Account::recent_messages`]: one bounded read of a chat's newest messages.
+    pub recent_messages: usize,
+}
+
+impl FakeAccount {
+    /// Add a chat whose messages are `kinds`, in order (ids `1..`, unique ids `<chat>-<n>`).
+    pub fn add_chat_with(
+        &mut self,
+        id: ChatId,
+        title: &str,
+        kind: ChatKind,
+        protected: bool,
+        kinds: &[ContentKind],
+    ) {
+        let mut content = ContentStats::default();
+        let mut items = Vec::new();
+        for (n, k) in (1_i32..).zip(kinds) {
+            let size = size_of(*k);
+            content.add(*k, size);
+            items.push(Message {
+                chat: id,
+                id: n,
+                unique_id: format!("{id}-{n}"),
+                kind: *k,
+                size,
+                expired: false,
+                grouped_id: None,
+                date: i64::from(n) * 60,
+                caption: None,
+                file_name: None,
+            });
+        }
+        if protected {
+            self.forward_refused.insert(id);
+        }
+        self.chats.push(ChatInfo {
+            id,
+            title: title.to_owned(),
+            username: None,
+            kind,
+            protected,
+            content,
+            member: true,
+            deleted: false,
+        });
+        self.messages.insert(id, items);
+    }
+
+    /// Append an album of `count` photos that share `group` to chat `id` (ids and dates continue the history), the
+    /// `caption` on the first item as Telegram does when one caption is given.
+    pub fn add_album(&mut self, id: ChatId, group: i64, count: usize, caption: Option<&str>) {
+        let history = self.messages.entry(id).or_default();
+        let last = history.last().map_or((0, 0), |m| (m.id, m.date));
+        let size = size_of(ContentKind::Photo);
+        for (n, step) in (1_i32..).zip(0..count) {
+            history.push(Message {
+                chat: id,
+                id: last.0 + n,
+                unique_id: format!("{id}-g{group}-{step}"),
+                kind: ContentKind::Photo,
+                size,
+                expired: false,
+                grouped_id: Some(group),
+                date: last.1 + 60 * i64::from(n),
+                caption: caption.filter(|_| step == 0).map(str::to_owned),
+                file_name: None,
+            });
+        }
+        if let Some(info) = self.chats.iter_mut().find(|c| c.id == id) {
+            for _ in 0..count {
+                info.content.add(ContentKind::Photo, size);
+            }
+        }
+    }
+
+    /// Add a chat the account is not in (a stranger, a public channel never joined) with `count` photos: the server
+    /// search and a reference find it, the dialog lists do not.
+    pub fn add_stranger(&mut self, id: ChatId, title: &str, kind: ChatKind, count: usize) {
+        self.add_chat(id, title, kind, false, count);
+        if let Some(mut chat) = self.chats.pop() {
+            chat.member = false;
+            self.strangers.push(chat);
+        }
+    }
+
+    /// Add the private chat of a person whose account is deleted, with `count` photos: in the dialogs (a source), no
+    /// name and no username, as Telegram sends it.
+    pub fn add_deleted_person(&mut self, id: ChatId, count: usize) {
+        self.add_chat(id, "", ChatKind::Private, false, count);
+        if let Some(chat) = self.chats.last_mut() {
+            chat.deleted = true;
+        }
+    }
+
+    /// The dialogs, then the chats outside them.
+    fn known(&self) -> Vec<ChatInfo> {
+        self.chats.iter().chain(&self.strangers).cloned().collect()
+    }
+
+    /// Add a chat with `count` photos.
+    pub fn add_chat(
+        &mut self,
+        id: ChatId,
+        title: &str,
+        kind: ChatKind,
+        protected: bool,
+        count: usize,
+    ) {
+        self.add_chat_with(id, title, kind, protected, &vec![ContentKind::Photo; count]);
+    }
+
+    /// A small demo account: an open group with mixed content, a private chat, a protected channel, a secret chat and
+    /// an empty chat ("Archive") to move things into.
+    #[must_use]
+    pub fn demo() -> Self {
+        use ContentKind::{
+            Audio, Document, Link, Other, Photo, PollOrLocation, StickerGif, Text, Video, VoiceNote,
+        };
+        let mut a = Self::default();
+        a.add_chat_with(
+            1,
+            "Family",
+            ChatKind::Group,
+            false,
+            &[
+                Text,
+                Photo,
+                Photo,
+                Video,
+                Text,
+                Document,
+                VoiceNote,
+                StickerGif,
+                Link,
+                Photo,
+                Audio,
+                PollOrLocation,
+            ],
+        );
+        a.add_chat_with(
+            2,
+            "Old friends",
+            ChatKind::Private,
+            false,
+            &[Text, Text, Photo, Video, Other],
+        );
+        a.add_chat_with(
+            3,
+            "Protected channel",
+            ChatKind::Channel,
+            true,
+            &[Photo, Video, Photo, Text, Document, Photo, Video],
+        );
+        a.add_chat(4, "Secret chat", ChatKind::Secret, false, 3);
+        a.add_chat_with(5, "Archive", ChatKind::Group, false, &[]);
+        a.chats[0].username = Some("family_group".to_owned());
+        a.chats[4].username = Some("archive_chat".to_owned());
+        a
+    }
+
+    fn scripted(&mut self) -> CallResult<()> {
+        self.script.pop_front().map_or(Ok(()), Err)
+    }
+}
+
+impl Account for FakeAccount {
+    fn chats(&mut self) -> CallResult<Vec<ChatInfo>> {
+        self.calls.chats += 1;
+        self.scripted()?;
+        Ok(self.chats.clone())
+    }
+
+    fn recent_chats(&mut self, limit: usize) -> CallResult<Vec<ChatInfo>> {
+        self.calls.recent += 1;
+        self.scripted()?;
+        Ok(self.chats.iter().take(limit).cloned().collect())
+    }
+
+    fn search_chats(&mut self, query: &str, limit: usize) -> CallResult<Vec<ChatInfo>> {
+        self.calls.search += 1;
+        self.scripted()?;
+        // As `contacts.search`: a deleted account has no name or username left to match, so it never comes back.
+        Ok(crate::chat_ref::search(&self.known(), query)
+            .into_iter()
+            .filter(|c| !c.deleted)
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    fn resolve(&mut self, reference: &str) -> CallResult<ChatInfo> {
+        self.calls.resolve += 1;
+        self.scripted()?;
+        let parsed = crate::chat_ref::parse(reference).ok_or_else(|| {
+            TransferError::Unsupported("not an id, a username or a t.me link".to_owned())
+        })?;
+        let mut chat = crate::chat_ref::find(&self.known(), &parsed)
+            .cloned()
+            .ok_or_else(|| TransferError::Unsupported("no such chat in this account".to_owned()))?;
+        // As Telegram: a stranger group or channel says `left`; a person named by username is one to write to. The
+        // fake's `member: false` on a person means a stranger (no contact), never a deleted account.
+        let left = !chat.member && matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
+        let named = matches!(parsed, ChatRef::Username(_))
+            && is_member(chat.kind, left, false, Reach::Named);
+        if named || self.named.contains(&chat.id) {
+            chat.member = true;
+            self.named.insert(chat.id);
+        }
+        Ok(chat)
+    }
+
+    fn messages(&mut self, chat: ChatId) -> CallResult<Vec<Message>> {
+        self.scripted()?;
+        Ok(self.messages.get(&chat).cloned().unwrap_or_default())
+    }
+
+    fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {
+        self.calls.recent_messages += 1;
+        self.scripted()?;
+        let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
+        let cut = history.len().saturating_sub(limit);
+        Ok(history.get(cut..).unwrap_or_default().to_vec())
+    }
+
+    fn download(&mut self, message: &Message) -> CallResult<Vec<u8>> {
+        self.scripted()?;
+        if message.expired {
+            return Err(TransferError::Expired);
+        }
+        Ok(vec![0; usize::try_from(message.size).unwrap_or(0)])
+    }
+
+    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
+        self.scripted()?;
+        if self.forward_refused.contains(&from) {
+            return Err(TransferError::ForwardRestricted);
+        }
+        self.sent.push(Sent::Forwarded {
+            from,
+            messages: messages.to_vec(),
+            to,
+        });
+        Ok(())
+    }
+
+    fn delete_messages(&mut self, chat: ChatId, messages: &[MessageId]) -> CallResult<()> {
+        self.scripted()?;
+        let Some(history) = self.messages.get_mut(&chat) else {
+            return Err(TransferError::Fatal(format!("unknown chat {chat}")));
+        };
+        history.retain(|m| !messages.contains(&m.id));
+        let mut content = ContentStats::default();
+        for m in history.iter() {
+            content.add(m.kind, m.size);
+        }
+        if let Some(info) = self.chats.iter_mut().find(|c| c.id == chat) {
+            info.content = content;
+        }
+        self.deleted.push((chat, messages.to_vec()));
+        Ok(())
+    }
+
+    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
+        self.scripted()?;
+        self.sent.push(Sent::Copied {
+            chat: message.chat,
+            message: message.id,
+            len: data.len(),
+            to,
+        });
+        Ok(())
+    }
+
+    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
+        self.scripted()?;
+        if items.len() < 2 || items.len() > ALBUM_MAX {
+            return Err(TransferError::Unsupported(format!(
+                "an album holds 2 to {ALBUM_MAX} items, not {}",
+                items.len()
+            )));
+        }
+        self.sent.push(Sent::Album {
+            to,
+            items: items
+                .iter()
+                .map(|(m, data)| AlbumItem {
+                    chat: m.chat,
+                    message: m.id,
+                    len: data.len(),
+                    caption: m.caption.clone(),
+                })
+                .collect(),
+        });
+        Ok(())
+    }
+}
