@@ -2,6 +2,28 @@
 
 use crate::chat_ref;
 use crate::model::{ChatId, ChatInfo, ContentStats, Message, MessageId};
+use crate::overview::{ChatCounts, HistoryPage, Peek};
+
+/// A page of a history held in memory, oldest first: at most `limit` messages older than `before`, newest first, and
+/// where the next page starts (none when the oldest message is in this page).
+#[must_use]
+pub fn page_of(history: &[Message], before: Option<MessageId>, limit: usize) -> HistoryPage {
+    let end = before.map_or(history.len(), |id| history.partition_point(|m| m.id < id));
+    let start = end.saturating_sub(limit);
+    let messages: Vec<Message> = history
+        .get(start..end)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .cloned()
+        .collect();
+    let next = if start == 0 {
+        None
+    } else {
+        messages.last().map(|m| m.id)
+    };
+    HistoryPage { messages, next }
+}
 
 /// Why one Telegram call failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -79,6 +101,32 @@ pub trait Account {
             stats.add(m.kind, m.size);
         }
         Ok(stats)
+    }
+    /// Messages per content kind of one chat, without reading its history (the real client: Telegram's per-filter
+    /// counters, two requests whatever the chat's size; no sizes). The default counts the history.
+    fn chat_counts(&mut self, chat: ChatId) -> CallResult<ChatCounts> {
+        Ok(ChatCounts::of_messages(&self.messages(chat)?))
+    }
+    /// The newest `limit` messages of one chat as the overview shows them, oldest first; nothing is downloaded. The
+    /// default takes [`Account::recent_messages`] (no sender); the real client adds who sent each one.
+    fn peek(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Peek>> {
+        Ok(self
+            .recent_messages(chat, limit)?
+            .iter()
+            .map(Peek::of_message)
+            .collect())
+    }
+    /// One page of a history, newest first: at most `limit` messages older than `before` (the newest ones when
+    /// `None`). A walk with a time budget reads pages ([`crate::overview::read_within`]). The default cuts the page
+    /// from [`Account::messages`]; the real client asks Telegram for that page only.
+    fn history_page(
+        &mut self,
+        chat: ChatId,
+        before: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<HistoryPage> {
+        let all = self.messages(chat)?;
+        Ok(page_of(&all, before, limit))
     }
     /// The chat a user-typed reference names (id, `@username`, `t.me` link): validated before a run. The default
     /// looks in [`Account::chats`]; a client may also resolve a public username that is not among the dialogs.

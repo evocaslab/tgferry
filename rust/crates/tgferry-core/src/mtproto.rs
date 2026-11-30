@@ -10,8 +10,10 @@
 //! - **Pickers**: one `messages.getDialogs` page for the recent chats, one `contacts.search` per query, one
 //!   `contacts.resolveUsername` per typed username ([`crate::search`] caches them); none of them lists every dialog.
 //! - **Chats**: `iter_dialogs`, with the title, the kind and the "restrict saving content" flag. Counts per content
-//!   kind are **on demand** ([`Account::chat_content`], which reads the history): one request per kind per chat for
-//!   a few hundred chats would trip `FLOOD_WAIT`, and exact sizes need the history anyway.
+//!   kind are **on demand**, for one chat at a time: [`Account::chat_counts`] asks the total (a one-message
+//!   `getHistory`) and every per-kind counter in one `messages.getSearchCounters` (close, not exact: no sizes, text is
+//!   the rest), and [`Account::peek`] reads the newest few messages; neither walks the history. Exact counts and sizes
+//!   need the history ([`Account::chat_content`], [`Account::history_page`] page by page within a time budget).
 //! - **History**: `iter_messages` oldest first, one [`Message`] per message; service messages are skipped. The
 //!   dedupe key is the document or photo id (the same file forwarded keeps its id), a per-message id for text.
 //! - **Destination window**: [`Account::recent_messages`] reads only the newest `limit` messages of the destination
@@ -49,14 +51,59 @@ use crate::chat_ref::{self, ChatRef};
 use crate::config::Credentials;
 use crate::login::{Login, LoginStep};
 use crate::model::{
-    ChatId, ChatInfo, ChatKind, ContentStats, Message, MessageId, Reach, is_member,
+    ChatId, ChatInfo, ChatKind, ContentKind, ContentStats, Message, MessageId, Reach, is_member,
 };
+use crate::overview::{self, ChatCounts, HistoryPage, Peek};
 use crate::session_store;
 use crate::telegram_map::{self, DocFacts, MediaClass};
 use crate::traits::{Account, CallResult, TransferError};
 
 /// Telegram forwards at most this many messages in one call.
 const FORWARD_BATCH: usize = 100;
+
+/// Telegram's per-filter counters and the content kind each one counts. They do not match the kinds one to one:
+/// stickers have no counter (the GIF one is used), a link counter counts texts with a URL, voice and round video
+/// share one; text is what is left of the total ([`ChatCounts::from_counters`]).
+fn counted_filters() -> [(ContentKind, tl::enums::MessagesFilter); 9] {
+    use tl::enums::MessagesFilter as F;
+    [
+        (ContentKind::Photo, F::InputMessagesFilterPhotos),
+        (ContentKind::Video, F::InputMessagesFilterVideo),
+        (ContentKind::Document, F::InputMessagesFilterDocument),
+        (ContentKind::VoiceNote, F::InputMessagesFilterRoundVoice),
+        (ContentKind::Audio, F::InputMessagesFilterMusic),
+        (ContentKind::StickerGif, F::InputMessagesFilterGif),
+        (ContentKind::Link, F::InputMessagesFilterUrl),
+        (ContentKind::PollOrLocation, F::InputMessagesFilterPoll),
+        (ContentKind::PollOrLocation, F::InputMessagesFilterGeo),
+    ]
+}
+
+/// The one `messages.getSearchCounters` request that counts every kind of [`counted_filters`] in `peer`.
+fn counters_request(peer: tl::enums::InputPeer) -> tl::functions::messages::GetSearchCounters {
+    tl::functions::messages::GetSearchCounters {
+        peer,
+        saved_peer_id: None,
+        top_msg_id: None,
+        filters: counted_filters().into_iter().map(|(_, f)| f).collect(),
+    }
+}
+
+/// The counts from the chat's `total` and the counters Telegram answered (matched by filter; one it left out counts 0).
+fn counts_of(total: usize, counters: &[tl::enums::messages::SearchCounter]) -> ChatCounts {
+    let counted: Vec<(ContentKind, u64)> = counted_filters()
+        .into_iter()
+        .map(|(kind, filter)| {
+            let n = counters
+                .iter()
+                .map(|tl::enums::messages::SearchCounter::Counter(c)| c)
+                .find(|c| c.filter == filter)
+                .map_or(0, |c| u64::try_from(c.count).unwrap_or(0));
+            (kind, n)
+        })
+        .collect();
+    ChatCounts::from_counters(u64::try_from(total).unwrap_or(u64::MAX), &counted)
+}
 
 fn map_error(e: &InvocationError) -> TransferError {
     match e {
@@ -702,6 +749,89 @@ impl Account for MtprotoAccount {
         Ok(read)
     }
 
+    fn chat_counts(&mut self, chat: ChatId) -> CallResult<ChatCounts> {
+        self.require_login()?;
+        let peer = self.peer_ref(chat)?;
+        let client = self.client.clone();
+        // Two requests whatever the chat's size: the total (a one-message `getHistory`) and every counter at once.
+        let (total, counters) = self.runtime.block_on(async move {
+            let total = client
+                .iter_messages(peer)
+                .total()
+                .await
+                .map_err(|e| map_error(&e))?;
+            let counters = client
+                .invoke(&counters_request(peer.into()))
+                .await
+                .map_err(|e| map_error(&e))?;
+            Ok::<_, TransferError>((total, counters))
+        })?;
+        let counts = counts_of(total, &counters);
+        tracing::info!(chat, total = counts.total, "chat counted");
+        Ok(counts)
+    }
+
+    fn peek(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Peek>> {
+        self.require_login()?;
+        let peer = self.peer_ref(chat)?;
+        let client = self.client.clone();
+        // One page, newest first; message texts stay in memory for the window and are never logged.
+        let mut read = self.runtime.block_on(async move {
+            let mut history = client.iter_messages(peer).limit(limit);
+            let mut read = Vec::new();
+            while let Some(m) = history.next().await.map_err(|e| map_error(&e))? {
+                if m.action().is_some() {
+                    continue;
+                }
+                let (message, _) = describe(chat, &m);
+                read.push(Peek {
+                    sender: m.sender().and_then(Peer::name).map(str::to_owned),
+                    text: overview::one_line(m.text()),
+                    ..Peek::of_message(&message)
+                });
+            }
+            Ok::<_, TransferError>(read)
+        })?;
+        read.reverse();
+        tracing::info!(chat, messages = read.len(), "chat peeked");
+        Ok(read)
+    }
+
+    fn history_page(
+        &mut self,
+        chat: ChatId,
+        before: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<HistoryPage> {
+        self.require_login()?;
+        let peer = self.peer_ref(chat)?;
+        let client = self.client.clone();
+        let (read, raw, oldest) = self.runtime.block_on(async move {
+            let mut history = client
+                .iter_messages(peer)
+                .offset_id(before.unwrap_or(0))
+                .limit(limit);
+            let (mut read, mut raw, mut oldest) = (Vec::new(), 0_usize, None);
+            while let Some(m) = history.next().await.map_err(|e| map_error(&e))? {
+                // Service messages are left out but still move the cursor.
+                raw += 1;
+                oldest = Some(m.id());
+                if m.action().is_none() {
+                    read.push(describe(chat, &m));
+                }
+            }
+            Ok::<_, TransferError>((read, raw, oldest))
+        })?;
+        let mut messages = Vec::with_capacity(read.len());
+        for (message, info) in read {
+            self.copy_info.insert((chat, message.id), info);
+            messages.push(message);
+        }
+        // A short page is the last one: the history ended.
+        let next = if raw < limit { None } else { oldest };
+        Ok(HistoryPage { messages, next })
+    }
+
     fn resolve(&mut self, reference: &str) -> CallResult<ChatInfo> {
         self.require_login()?;
         let parsed = chat_ref::parse(reference).ok_or_else(|| {
@@ -1030,6 +1160,55 @@ mod tests {
             map_error(&InvocationError::InvalidDc),
             TransferError::Fatal(_)
         ));
+    }
+
+    #[test]
+    fn the_counts_are_one_counters_request_over_every_kind_but_text() {
+        use tl::enums::MessagesFilter as F;
+        let request = counters_request(tl::enums::InputPeer::PeerSelf);
+        assert_eq!(request.peer, tl::enums::InputPeer::PeerSelf);
+        assert_eq!(request.saved_peer_id, None);
+        assert_eq!(request.top_msg_id, None);
+        assert_eq!(
+            request.filters,
+            vec![
+                F::InputMessagesFilterPhotos,
+                F::InputMessagesFilterVideo,
+                F::InputMessagesFilterDocument,
+                F::InputMessagesFilterRoundVoice,
+                F::InputMessagesFilterMusic,
+                F::InputMessagesFilterGif,
+                F::InputMessagesFilterUrl,
+                F::InputMessagesFilterPoll,
+                F::InputMessagesFilterGeo,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_counters_answer_maps_to_kinds_and_text_takes_the_rest() {
+        use tl::enums::MessagesFilter as F;
+        let counter = |filter, count| {
+            tl::enums::messages::SearchCounter::Counter(tl::types::messages::SearchCounter {
+                inexact: false,
+                filter,
+                count,
+            })
+        };
+        let answer = [
+            counter(F::InputMessagesFilterGeo, 2),
+            counter(F::InputMessagesFilterPhotos, 40),
+            counter(F::InputMessagesFilterPoll, 1),
+            counter(F::InputMessagesFilterRoundVoice, 7),
+        ];
+        let counts = counts_of(100, &answer);
+        assert_eq!(counts.total, 100);
+        assert_eq!(counts.get(ContentKind::Photo), 40);
+        assert_eq!(counts.get(ContentKind::VoiceNote), 7);
+        assert_eq!(counts.get(ContentKind::PollOrLocation), 3);
+        assert_eq!(counts.get(ContentKind::Video), 0);
+        assert_eq!(counts.get(ContentKind::Text), 50);
+        assert!(!counts.exact);
     }
 
     #[test]

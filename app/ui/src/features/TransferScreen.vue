@@ -27,6 +27,7 @@ import { loadBuildInfo } from "../buildInfo";
 import { buildReport } from "../copyDetails";
 import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
+import ChatOverviewCard from "./ChatOverviewCard.vue";
 import ChatPicker from "./ChatPicker.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
@@ -131,6 +132,15 @@ async function run(action: () => Promise<TransferStatus>, byUser = true): Promis
 
 // Each preview asked gets a number; only the answer to the last one counts (another chat or tick asked since).
 let previewAsked = 0;
+// A long chat is read for a few seconds only (the counts are "at least"); the user may ask to count it all, which
+// then holds for this chat.
+const countAll = ref(false);
+const partial = computed(() => info.value !== null && !info.value.complete && !previewStale.value);
+
+function askCountAll(): void {
+  countAll.value = true;
+  void loadPreview();
+}
 
 /**
  * Ask the counts again. The counts shown stay while the answer is out (aria-busy says they are being refreshed), so
@@ -150,7 +160,12 @@ async function loadPreview(): Promise<void> {
   loadingPreview.value = true;
   // The default is every type ticked; keep the choice while the same chat stays selected.
   const dest = to.value ?? undefined;
-  const result = await guard(() => preview(chat, ticked.value, copyWithoutLabel.value, limits.value, dest), false, current);
+  const full = countAll.value;
+  const result = await guard(
+    () => preview(chat, ticked.value, copyWithoutLabel.value, limits.value, dest, full),
+    false,
+    current,
+  );
   if (!current()) return;
   loadingPreview.value = false;
   previewStale.value = result === undefined;
@@ -185,7 +200,9 @@ function toggleList(): void {
 /** A type's checkbox label: its name, with the count and size while they are current. */
 function kindLabel(k: PreviewInfo["kinds"][number]): string {
   const name = t(`content.${k.kind}`);
-  return previewStale.value ? name : `${name}: ${k.count} (${t("common.bytes", k.bytes)})`;
+  if (previewStale.value) return name;
+  const size = t("common.bytes", k.bytes);
+  return partial.value ? t("transfer.kind_at_least", name, k.count, size) : `${name}: ${k.count} (${size})`;
 }
 
 function selectChat(): void {
@@ -195,6 +212,7 @@ function selectChat(): void {
   info.value = null;
   listing.value = null;
   previewStale.value = false;
+  countAll.value = false;
   ticked.value = ["text", "photo", "video", "document", "voice_note", "audio", "sticker_gif", "link", "poll_or_location", "other"];
   void loadPreview();
 }
@@ -316,6 +334,7 @@ onBeforeUnmount(() => clearInterval(timer));
       <fieldset class="step">
         <legend>{{ t("transfer.step.from") }}</legend>
         <ChatPicker id="from" v-model="source" :label="fromLabel" :exclude="to" :disabled="running" autofocus />
+        <ChatOverviewCard v-if="from !== null" :chat="from" />
       </fieldset>
       <fieldset v-if="source" class="step">
         <legend>{{ t("transfer.step.to") }}</legend>
@@ -326,7 +345,15 @@ onBeforeUnmount(() => clearInterval(timer));
       <fieldset v-if="source && target" ref="whatStep" class="step" tabindex="-1">
         <legend>{{ t("transfer.step.what") }}</legend>
         <p class="muted">{{ t("transfer.dry_run") }}</p>
-        <p v-if="loadingPreview" class="muted" role="status">{{ t("common.loading") }}</p>
+        <p v-if="loadingPreview" class="muted" role="status">
+          {{ countAll ? t("transfer.counting_all") : t("common.loading") }}
+        </p>
+        <p v-if="partial" class="muted">
+          {{ t("transfer.partial") }}
+          <button type="button" :disabled="running || loadingPreview" @click="askCountAll">
+            {{ t("transfer.count_all") }}
+          </button>
+        </p>
         <div v-if="info" role="group" aria-labelledby="kinds-label" :aria-busy="loadingPreview">
           <p id="kinds-label" class="muted">{{ t("transfer.kinds") }}</p>
           <label v-for="k in info.kinds" :key="k.kind" class="check">

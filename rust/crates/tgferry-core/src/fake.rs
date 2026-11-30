@@ -9,7 +9,8 @@ use crate::model::{
     ALBUM_MAX, ChatId, ChatInfo, ChatKind, ContentKind, ContentStats, Message, MessageId, Reach,
     is_member,
 };
-use crate::traits::{Account, CallResult, TransferError};
+use crate::overview::{ChatCounts, HistoryPage};
+use crate::traits::{Account, CallResult, TransferError, page_of};
 
 /// A fake login: any phone with 5 or more characters; code `00000` is wrong, code `22222` asks for the 2FA password,
 /// which is `demo`; every other code logs in.
@@ -166,6 +167,12 @@ pub struct Calls {
     pub resolve: usize,
     /// [`Account::recent_messages`]: one bounded read of a chat's newest messages.
     pub recent_messages: usize,
+    /// [`Account::messages`]: a whole history read (slow on a big chat).
+    pub history: usize,
+    /// [`Account::chat_counts`]: the counters of one chat.
+    pub counts: usize,
+    /// [`Account::history_page`]: one page of a walk.
+    pub pages: usize,
 }
 
 impl FakeAccount {
@@ -376,8 +383,29 @@ impl Account for FakeAccount {
     }
 
     fn messages(&mut self, chat: ChatId) -> CallResult<Vec<Message>> {
+        self.calls.history += 1;
         self.scripted()?;
         Ok(self.messages.get(&chat).cloned().unwrap_or_default())
+    }
+
+    fn chat_counts(&mut self, chat: ChatId) -> CallResult<ChatCounts> {
+        // As Telegram's counters: answered by the server, the history is not read (no `history` call counted).
+        self.calls.counts += 1;
+        self.scripted()?;
+        let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
+        Ok(ChatCounts::of_messages(history))
+    }
+
+    fn history_page(
+        &mut self,
+        chat: ChatId,
+        before: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<HistoryPage> {
+        self.calls.pages += 1;
+        self.scripted()?;
+        let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
+        Ok(page_of(history, before, limit))
     }
 
     fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {

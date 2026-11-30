@@ -210,6 +210,53 @@ fn the_preview_shows_counts_the_selection_and_the_mode() {
     assert_eq!(bad(1, &[]), ErrorCode::NoKinds);
     assert_eq!(bad(4, &["photo"]), ErrorCode::SecretChat);
     assert_eq!(bad(77, &["photo"]), ErrorCode::UnknownChat);
+    assert_eq!(p["complete"], true);
+    let full = call(
+        &app,
+        "preview",
+        json!({"from": 1, "kinds": ALL, "copy_without_label": false, "full": true}),
+    );
+    assert_eq!(
+        (field(&full, "selected"), field(&full, "complete")),
+        (json!(12), json!(true))
+    );
+}
+
+#[test]
+fn the_overview_shows_counts_and_the_five_newest_messages_oldest_first() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    assert_eq!(
+        code_of(&app, "chat_overview", json!({"chat": 1})),
+        ErrorCode::NotLoggedIn
+    );
+    log_in(&app);
+    let o = call(&app, "chat_overview", json!({"chat": 1}));
+    assert_eq!(
+        (field(&o, "chat"), field(&o, "total")),
+        (json!(1), json!(12))
+    );
+    assert_eq!(o["exact"], true);
+    let photos = o["kinds"]
+        .as_array()
+        .and_then(|k| k.iter().find(|r| r["kind"] == "photo"))
+        .expect("photo row");
+    assert_eq!(photos["count"], 3);
+    assert!(
+        o["kinds"]
+            .as_array()
+            .expect("kinds")
+            .iter()
+            .all(|r| r["count"].as_u64() > Some(0))
+    );
+    let recent = o["recent"].as_array().expect("recent");
+    assert_eq!(recent.len(), 5);
+    let ids: Vec<i64> = recent.iter().filter_map(|m| m["id"].as_i64()).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "oldest first: {ids:?}");
+    assert_eq!(
+        code_of(&app, "chat_overview", json!({"chat": 77})),
+        ErrorCode::UnknownChat
+    );
 }
 
 #[test]

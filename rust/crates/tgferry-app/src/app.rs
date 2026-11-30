@@ -21,6 +21,7 @@ use tgferry_core::login::LoginStep;
 use tgferry_core::model::{
     ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind, ContentStats, Role,
 };
+use tgferry_core::overview::{self, History};
 use tgferry_core::paths::AppPaths;
 use tgferry_core::plan::{self, Method, PlanError};
 use tgferry_core::present::{self, Present};
@@ -34,11 +35,11 @@ use tgferry_core::version;
 use crate::activity::{self, ActivityLog, Note};
 use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
-    ChatQuery, ChatRow, ChatSearchResult, ConnectionState, ContentType, CredentialsInfo,
-    CredentialsSave, DeleteInfo, DeleteRequest, DeleteResult, ErrorCode, FoundBy, KindRow,
-    LoginPhone, LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest,
-    ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
-    TransferStatus,
+    ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
+    ContentType, CredentialsInfo, CredentialsSave, DeleteInfo, DeleteRequest, DeleteResult,
+    ErrorCode, FoundBy, KindCount, KindRow, LoginPhone, LoginSecret, LoginState, PlanList,
+    PreviewInfo, PreviewRequest, RangeRequest, RecentMessage, ReportSaveRequest, ReportSaved,
+    SettingsInfo, TransferMode, TransferRequest, TransferState, TransferStatus,
 };
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
 
@@ -845,11 +846,23 @@ impl App {
 
     /// What a transfer from one chat would do: counts and sizes per type, the ticked selection and the mode that
     /// applies. Downloads and sends nothing; the real client reads the message list of this one chat.
+    ///
+    /// Without `full`, the source history is read newest first for [`overview::WALK_BUDGET`] at most: a long one
+    /// answers with what was read by then (`complete: false`, a lower bound) instead of keeping the user waiting.
     pub fn preview(&self, request: &PreviewRequest) -> Result<PreviewInfo, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;
-            let messages = a.messages(chat.id).map_err(|e| telegram(&e))?;
+            let history = if request.full.unwrap_or(false) {
+                History {
+                    messages: a.messages(chat.id).map_err(|e| telegram(&e))?,
+                    complete: true,
+                }
+            } else {
+                overview::read_within(a, chat.id, overview::WALK_BUDGET, &mut Instant::now)
+                    .map_err(|e| telegram(&e))?
+            };
+            let messages = history.messages;
             // The files already in the destination (its newest messages), once the destination is picked.
             let present = self.present_in(a, request.to)?;
             let p = plan::preview_skipping(
@@ -875,6 +888,46 @@ impl App {
                 album_items: u32_of(p.album_items),
                 skipped_by_limit: u32_of(p.skipped_by_limit),
                 at_destination: u32_of(p.at_destination),
+                complete: history.complete,
+            })
+        })
+    }
+
+    /// The quick look at one chat (source or destination): messages per content type from the counters and the
+    /// newest messages, without walking the history, so a chat with a long history answers as fast as a short one.
+    pub fn chat_overview(&self, request: &ChatOverviewRequest) -> Result<ChatOverview, ApiError> {
+        self.with_account(|a| {
+            let chat = find(a, &self.inner.search, request.chat, Role::Source)
+                .or_else(|_| find(a, &self.inner.search, request.chat, Role::Destination))?;
+            let counts = a.chat_counts(chat.id).map_err(|e| telegram(&e))?;
+            let recent = a
+                .peek(chat.id, overview::PEEK_LIMIT)
+                .map_err(|e| telegram(&e))?;
+            Ok(ChatOverview {
+                chat: chat.id,
+                title: chat.title,
+                total: u32_of(counts.total),
+                kinds: ContentKind::ALL
+                    .into_iter()
+                    .filter(|k| counts.get(*k) > 0)
+                    .map(|k| KindCount {
+                        kind: k.into(),
+                        count: u32_of(counts.get(k)),
+                    })
+                    .collect(),
+                exact: counts.exact,
+                recent: recent
+                    .into_iter()
+                    .map(|p| RecentMessage {
+                        id: p.id,
+                        date: p.date,
+                        kind: p.kind.into(),
+                        sender: p.sender,
+                        text: p.text,
+                        file_name: p.file_name,
+                        size: p.size,
+                    })
+                    .collect(),
             })
         })
     }

@@ -15,6 +15,7 @@ pub mod fake;
 pub mod logging;
 pub mod login;
 pub mod model;
+pub mod overview;
 pub mod paths;
 pub mod plan;
 pub mod present;

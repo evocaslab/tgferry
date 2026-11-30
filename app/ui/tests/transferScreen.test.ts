@@ -19,6 +19,8 @@ const reportSave = vi.fn<(...args: unknown[]) => Promise<ReportSaved>>();
 const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
 vi.mock("../src/api/queries", () => ({
   chatSearch: () => Promise.resolve(recent),
+  // The overview card has its own tests (chatOverview.test.ts); here it only must not break the screen.
+  chatOverview: () => new Promise(() => undefined),
   deletePreview: vi.fn(),
   deleteRun: vi.fn(),
   preview: (...args: unknown[]) => preview(...args),
@@ -87,6 +89,7 @@ const counts: PreviewInfo = {
   album_items: 0,
   skipped_by_limit: 0,
   at_destination: 0,
+  complete: true,
 };
 
 /** A field outside the screen where the user is typing. */
@@ -240,6 +243,7 @@ describe("TransferScreen errors", () => {
       false,
       { since: "2024-01-01", until: "2024-01-31", maxMessages: "", maxMegabytes: "" },
       3,
+      false,
     );
     expect(w.text()).toContain("transfer.range.nothing");
     await w.find("form").trigger("submit");
@@ -280,7 +284,7 @@ describe("TransferScreen errors", () => {
     await w.find("#max-megabytes").trigger("change");
     await flushPromises();
     const limits = { since: "", until: "", maxMessages: "5", maxMegabytes: "1.5" };
-    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, limits, 3);
+    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, limits, 3, false);
     await w.find("form").trigger("submit");
     await flushPromises();
     expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, limits);
@@ -293,8 +297,29 @@ describe("TransferScreen errors", () => {
     preview.mockResolvedValue({ ...counts, at_destination: 4 });
     w.findAllComponents(ChatPicker)[1]?.vm.$emit("update:modelValue", { ...source, id: 9, title: "Other" });
     await flushPromises();
-    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 9);
+    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 9, false);
     expect(w.text()).toContain("transfer.at_destination");
+    w.unmount();
+  });
+
+  it("a partial preview says 'at least' and Count all asks the whole chat until another chat is picked", async () => {
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#max-messages").setValue("9");
+    await w.find("#max-messages").trigger("change");
+    await flushPromises();
+    expect(w.text()).toContain("transfer.partial");
+    expect(w.text()).toContain("transfer.kind_at_least");
+    preview.mockResolvedValue(counts);
+    const countAll = w.findAll("button").find((b) => b.text().includes("transfer.count_all"));
+    await countAll?.trigger("click");
+    await flushPromises();
+    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 3, true);
+    expect(w.text()).not.toContain("transfer.partial");
+    // Another source chat starts again with the quick read.
+    w.findAllComponents(ChatPicker)[0]?.vm.$emit("update:modelValue", { ...source, id: 5 });
+    await flushPromises();
+    expect(preview).toHaveBeenLastCalledWith(5, expect.any(Array), false, expect.any(Object), 3, false);
     w.unmount();
   });
 

@@ -23,6 +23,11 @@ kinds: Array<ContentType>,
  */
 copy_without_label: boolean,
 /**
+ * Read the whole history ("Count all"). Absent or false: the source history is read for a few seconds at most
+ * and the counts are a lower bound when it did not end (`complete: false`).
+ */
+full?: boolean,
+/**
  * First day to move, `YYYY-MM-DD` (UTC).
  */
 since?: string,
