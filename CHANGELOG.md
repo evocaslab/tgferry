@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-11-30
+
+### Changed
+
+- Test: assert message names the chat id, not its title (CodeQL rust/cleartext-logging #1) (3023c85)
+
 ## [0.2.6] - 2026-11-29
 
 ### Added
