@@ -142,7 +142,7 @@ mod tests {
         let chats = account.chats().expect("chats");
         for chat in &chats {
             let counted = account.chat_content(chat.id).expect("content");
-            assert_eq!(counted.total(), chat.content.total(), "{}", chat.title);
+            assert_eq!(counted.total(), chat.content.total(), "chat {}", chat.id);
             for kind in ContentKind::ALL {
                 assert_eq!(counted.get(kind).count, chat.content.get(kind).count);
             }
