@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-01
+
 ### Changed
 
 - "Count all" counts the whole chat in the background: the screen shows how many messages were read so far (of
