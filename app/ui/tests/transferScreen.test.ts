@@ -4,6 +4,7 @@ import type {
   ApiError,
   ChatRow,
   ChatSearchResult,
+  CountStatus,
   PlanList,
   PreviewInfo,
   ReportSaved,
@@ -16,11 +17,17 @@ const transferStart = vi.fn<(...args: unknown[]) => Promise<TransferStatus>>();
 const preview = vi.fn<(...args: unknown[]) => Promise<PreviewInfo>>();
 const planList = vi.fn<(...args: unknown[]) => Promise<PlanList>>();
 const reportSave = vi.fn<(...args: unknown[]) => Promise<ReportSaved>>();
+const countStart = vi.fn<(...args: unknown[]) => Promise<CountStatus>>();
+const countStatus = vi.fn<() => Promise<CountStatus>>();
+const countCancel = vi.fn<() => Promise<CountStatus>>();
 const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
 vi.mock("../src/api/queries", () => ({
   chatSearch: () => Promise.resolve(recent),
   // The overview card has its own tests (chatOverview.test.ts); here it only must not break the screen.
   chatOverview: () => new Promise(() => undefined),
+  countStart: (...args: unknown[]) => countStart(...args),
+  countStatus: () => countStatus(),
+  countCancel: () => countCancel(),
   deletePreview: vi.fn(),
   deleteRun: vi.fn(),
   preview: (...args: unknown[]) => preview(...args),
@@ -243,7 +250,6 @@ describe("TransferScreen errors", () => {
       false,
       { since: "2024-01-01", until: "2024-01-31", maxMessages: "", maxMegabytes: "" },
       3,
-      false,
     );
     expect(w.text()).toContain("transfer.range.nothing");
     await w.find("form").trigger("submit");
@@ -284,7 +290,7 @@ describe("TransferScreen errors", () => {
     await w.find("#max-megabytes").trigger("change");
     await flushPromises();
     const limits = { since: "", until: "", maxMessages: "5", maxMegabytes: "1.5" };
-    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, limits, 3, false);
+    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, limits, 3);
     await w.find("form").trigger("submit");
     await flushPromises();
     expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, limits);
@@ -297,12 +303,13 @@ describe("TransferScreen errors", () => {
     preview.mockResolvedValue({ ...counts, at_destination: 4 });
     w.findAllComponents(ChatPicker)[1]?.vm.$emit("update:modelValue", { ...source, id: 9, title: "Other" });
     await flushPromises();
-    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 9, false);
+    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 9);
     expect(w.text()).toContain("transfer.at_destination");
     w.unmount();
   });
 
-  it("a partial preview says 'at least' and Count all asks the whole chat until another chat is picked", async () => {
+  it("Count all counts in the background, shows the growing count and reads the preview again when done", async () => {
+    vi.useFakeTimers();
     const w = await mountPicked();
     preview.mockResolvedValue({ ...counts, complete: false });
     await w.find("#max-messages").setValue("9");
@@ -310,17 +317,79 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.text()).toContain("transfer.partial");
     expect(w.text()).toContain("transfer.kind_at_least");
-    preview.mockResolvedValue(counts);
+    const status = (state: CountStatus["state"], read: number): CountStatus => ({
+      chat: 1,
+      state,
+      read,
+      expected: 1000,
+      message: null,
+    });
+    countStart.mockResolvedValue(status("running", 100));
+    countStatus.mockResolvedValue(status("running", 400));
     const countAll = w.findAll("button").find((b) => b.text().includes("transfer.count_all"));
     await countAll?.trigger("click");
     await flushPromises();
-    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 3, true);
+    expect(countStart).toHaveBeenCalledWith(1);
+    expect(w.text()).toContain("transfer.counting_of");
+    expect(w.text()).not.toContain("transfer.count_all");
+    const asked = preview.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(countStatus).toHaveBeenCalled();
+    expect(preview.mock.calls.length).toBe(asked);
+    // Done: the preview is read again (the app answers from what it counted).
+    preview.mockResolvedValue(counts);
+    countStatus.mockResolvedValue(status("complete", 1000));
+    await vi.advanceTimersByTimeAsync(500);
+    await flushPromises();
+    expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.any(Object), 3);
     expect(w.text()).not.toContain("transfer.partial");
-    // Another source chat starts again with the quick read.
+    expect(w.text()).not.toContain("transfer.counting");
+    const polls = countStatus.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(countStatus.mock.calls.length).toBe(polls);
+    w.unmount();
+    vi.useRealTimers();
+  });
+
+  it("Cancel stops the count and says how far it got; another chat stops a count that runs", async () => {
+    vi.useFakeTimers();
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#max-messages").setValue("9");
+    await w.find("#max-messages").trigger("change");
+    await flushPromises();
+    const running = { chat: 1, state: "running", read: 100, expected: null, message: null } as const;
+    countStart.mockResolvedValue(running);
+    countStatus.mockResolvedValue(running);
+    await w
+      .findAll("button")
+      .find((b) => b.text().includes("transfer.count_all"))
+      ?.trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("transfer.counting");
+    countCancel.mockResolvedValue({ ...running, state: "cancelled", read: 300 });
+    await w
+      .findAll("button")
+      .find((b) => b.text().includes("transfer.count_cancel"))
+      ?.trigger("click");
+    await flushPromises();
+    expect(countCancel).toHaveBeenCalled();
+    expect(w.text()).toContain("transfer.count_cancelled");
+    expect(w.text()).toContain("transfer.count_all");
+
+    countCancel.mockClear();
+    await w
+      .findAll("button")
+      .find((b) => b.text().includes("transfer.count_all"))
+      ?.trigger("click");
+    await flushPromises();
     w.findAllComponents(ChatPicker)[0]?.vm.$emit("update:modelValue", { ...source, id: 5 });
     await flushPromises();
-    expect(preview).toHaveBeenLastCalledWith(5, expect.any(Array), false, expect.any(Object), 3, false);
+    expect(countCancel).toHaveBeenCalled();
+    expect(w.text()).not.toContain("transfer.counting");
+    expect(w.text()).not.toContain("transfer.count_cancel");
     w.unmount();
+    vi.useRealTimers();
   });
 
   it("shows what the limits left out only when it is not zero", async () => {
@@ -336,7 +405,7 @@ describe("TransferScreen errors", () => {
 
   it("the list view opens on request, shows one line per unit and follows the limits", async () => {
     const w = await mountPicked();
-    planList.mockResolvedValue({ units: 2, lines: ["10 photo 100 bytes", "11 photo 200 bytes album of 2"], more: 0 });
+    planList.mockResolvedValue({ units: 2, lines: ["10 photo 100 bytes", "11 photo 200 bytes album of 2"], more: 0, complete: true });
     expect(w.find("#plan-list").exists()).toBe(false);
     const toggle = w.findAll("button").find((b) => b.text().includes("transfer.list.show"));
     await toggle?.trigger("click");
@@ -348,13 +417,15 @@ describe("TransferScreen errors", () => {
     ]);
     expect(w.text()).not.toContain("transfer.list.more");
     // An open list is asked again when the selection changes.
-    planList.mockResolvedValue({ units: 1, lines: ["10 photo 100 bytes"], more: 4 });
+    expect(w.text()).not.toContain("transfer.list.partial");
+    planList.mockResolvedValue({ units: 1, lines: ["10 photo 100 bytes"], more: 4, complete: false });
     await w.find("#max-messages").setValue("1");
     await w.find("#max-messages").trigger("change");
     await flushPromises();
     expect(planList).toHaveBeenLastCalledWith(1, expect.any(Array), false, expect.objectContaining({ maxMessages: "1" }), 3);
     expect(w.findAll("#plan-list li")).toHaveLength(1);
     expect(w.text()).toContain("transfer.list.more");
+    expect(w.text()).toContain("transfer.list.partial");
     // Hiding it.
     const hide = w.findAll("button").find((b) => b.text().includes("transfer.list.hide"));
     await hide?.trigger("click");

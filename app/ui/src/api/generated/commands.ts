@@ -7,6 +7,8 @@ import type { ChatOverview } from "./ChatOverview";
 import type { ChatOverviewRequest } from "./ChatOverviewRequest";
 import type { ChatQuery } from "./ChatQuery";
 import type { ChatSearchResult } from "./ChatSearchResult";
+import type { CountRequest } from "./CountRequest";
+import type { CountStatus } from "./CountStatus";
 import type { CredentialsInfo } from "./CredentialsInfo";
 import type { CredentialsSave } from "./CredentialsSave";
 import type { DeleteInfo } from "./DeleteInfo";
@@ -45,6 +47,9 @@ export interface CommandMap {
   chat_overview: { args: ChatOverviewRequest; returns: ChatOverview };
   preview: { args: PreviewRequest; returns: PreviewInfo };
   plan_list: { args: PreviewRequest; returns: PlanList };
+  count_start: { args: CountRequest; returns: CountStatus };
+  count_status: { args: void; returns: CountStatus };
+  count_cancel: { args: void; returns: CountStatus };
   report_save: { args: ReportSaveRequest; returns: ReportSaved };
   transfer_start: { args: TransferRequest; returns: TransferStatus };
   transfer_pause: { args: void; returns: TransferStatus };
@@ -75,6 +80,9 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "chat_overview",
   "preview",
   "plan_list",
+  "count_start",
+  "count_status",
+  "count_cancel",
   "report_save",
   "transfer_start",
   "transfer_pause",

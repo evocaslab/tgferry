@@ -56,6 +56,6 @@ skipped_by_limit: number,
 at_destination: number,
 /**
  * The whole source history was read. False: the read stopped at its time limit, so every count and size above
- * is a lower bound ("at least"), from the newest part of the chat; ask again with `full` to count all.
+ * is a lower bound ("at least"), from the newest part of the chat; `count_start` counts all of it.
  */
 complete: boolean, };

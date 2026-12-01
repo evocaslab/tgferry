@@ -7,6 +7,7 @@ import type {
   ChatSearchResult,
   CredentialsInfo,
   ContentType,
+  CountStatus,
   DeleteInfo,
   DeleteResult,
   Lang,
@@ -75,7 +76,7 @@ const NO_LIMITS: TransferLimits = { since: "", until: "" };
 const toField = (to: number | undefined): { to?: number } => (to === undefined ? {} : { to });
 /**
  * The dry run of a transfer. A long chat is read for a few seconds only (`complete` false: the counts are a lower
- * bound); `full` reads the whole history, as long as it takes.
+ * bound); `countStart` reads the whole history in the background. A chat read once is not read again.
  */
 export const preview = (
   from: number,
@@ -83,7 +84,6 @@ export const preview = (
   copyWithoutLabel: boolean,
   limits: TransferLimits = NO_LIMITS,
   to?: number,
-  full = false,
 ): Promise<PreviewInfo> =>
   call("preview", {
     from,
@@ -91,8 +91,13 @@ export const preview = (
     copy_without_label: copyWithoutLabel,
     ...limitFields(limits),
     ...toField(to),
-    ...(full ? { full } : {}),
   });
+/** Count the whole history of a source chat in the background ("Count all"); poll `countStatus`. */
+export const countStart = (chat: number): Promise<CountStatus> => call("count_start", { chat });
+/** How far the background count got. */
+export const countStatus = (): Promise<CountStatus> => call("count_status");
+/** Stop the background count after the current page (what it read is kept). */
+export const countCancel = (): Promise<CountStatus> => call("count_cancel");
 /** The quick look at a chat: counts and its newest messages, without reading the history. */
 export const chatOverview = (chat: number): Promise<ChatOverview> => call("chat_overview", { chat });
 /** The plan as one line per unit, for the same selection (and destination) as the preview. */

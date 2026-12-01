@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, VecDeque};
 use tgferry_core::backoff::{RetryNotice, RetryReason};
 
 use crate::dto::{
-    ActivityEvent, ActivityKind, ActivityPage, ActivityPhase, ApiError, ConnectionState, ErrorCode,
-    LoginState, TransferState, TransferStatus,
+    ActivityEvent, ActivityKind, ActivityPage, ActivityPhase, ApiError, ConnectionState,
+    CountState, CountStatus, ErrorCode, LoginState, TransferState, TransferStatus,
 };
 
 /// Events kept in memory.
@@ -43,6 +43,14 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.preview.ok",
     "activity.plan.fetch",
     "activity.plan.ok",
+    "activity.count.start",
+    "activity.count.started",
+    "activity.count.run",
+    "activity.count.done",
+    "activity.count.cancel",
+    "activity.count.cancel_asked",
+    "activity.count.cancelled",
+    "activity.count.failed",
     "activity.report.save",
     "activity.report.saved",
     "activity.transfer.starting",
@@ -246,6 +254,16 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
             "activity.plan.fetch",
             From(|v| ("activity.plan.ok", vec![num(v, "units")])),
         ),
+        "count_start" => (
+            K::Preview,
+            "activity.count.start",
+            Plain("activity.count.started"),
+        ),
+        "count_cancel" => (
+            K::Preview,
+            "activity.count.cancel",
+            Plain("activity.count.cancel_asked"),
+        ),
         "report_save" => (
             K::Report,
             "activity.report.save",
@@ -284,6 +302,25 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
         _ => return None,
     };
     Some(CommandNotes { kind, start, ok })
+}
+
+/// The last line of a background count ("Count all"), from its end state.
+#[must_use]
+pub fn count_end(status: &CountStatus) -> Note {
+    use ActivityKind::Preview;
+    match status.state {
+        CountState::Complete => {
+            Note::new(Preview, ActivityPhase::Ok, "activity.count.done").args([status.read])
+        }
+        CountState::Failed => Note {
+            detail: status.message.clone(),
+            ..Note::new(Preview, ActivityPhase::Error, "activity.count.failed")
+        },
+        CountState::Cancelled | CountState::Idle | CountState::Running => {
+            Note::new(Preview, ActivityPhase::Cancel, "activity.count.cancelled")
+                .args([status.read])
+        }
+    }
 }
 
 /// The last line of a transfer run, from its end state.

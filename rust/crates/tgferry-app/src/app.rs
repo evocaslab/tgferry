@@ -9,6 +9,7 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -19,7 +20,7 @@ use tgferry_core::config::{self, Credentials};
 use tgferry_core::dedupe::Dedupe;
 use tgferry_core::login::LoginStep;
 use tgferry_core::model::{
-    ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind, ContentStats, Role,
+    ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind, ContentStats, Message, MessageId, Role,
 };
 use tgferry_core::overview::{self, History};
 use tgferry_core::paths::AppPaths;
@@ -36,11 +37,13 @@ use crate::activity::{self, ActivityLog, Note};
 use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
     ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
-    ContentType, CredentialsInfo, CredentialsSave, DeleteInfo, DeleteRequest, DeleteResult,
-    ErrorCode, FoundBy, KindCount, KindRow, LoginPhone, LoginSecret, LoginState, PlanList,
-    PreviewInfo, PreviewRequest, RangeRequest, RecentMessage, ReportSaveRequest, ReportSaved,
-    SettingsInfo, TransferMode, TransferRequest, TransferState, TransferStatus,
+    ContentType, CountRequest, CountState, CountStatus, CredentialsInfo, CredentialsSave,
+    DeleteInfo, DeleteRequest, DeleteResult, ErrorCode, FoundBy, KindCount, KindRow, LoginPhone,
+    LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
+    ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
+    TransferStatus,
 };
+use crate::histories::Histories;
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
@@ -82,6 +85,22 @@ struct Slot {
     report: Option<Report>,
 }
 
+/// The background count of one chat's whole history ("Count all"). One at a time; a new one stops the old one.
+#[derive(Debug)]
+struct CountSlot {
+    status: CountStatus,
+    /// Which count `status` belongs to: an older thread that still runs writes nothing.
+    job: u64,
+    cancel: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+/// Where a count starts: what an earlier read of the chat already has, newest first, and the page after it.
+struct Seed {
+    newest_first: Vec<Message>,
+    before: Option<MessageId>,
+}
+
 struct Inner {
     paths: AppPaths,
     demo: bool,
@@ -95,6 +114,10 @@ struct Inner {
     /// Lock order: the session first, then this.
     search: Mutex<ChatSearch>,
     transfer: Mutex<Slot>,
+    /// The source histories read so far (see [`Histories`]). Lock order: the session first, then this.
+    histories: Mutex<Histories>,
+    /// The background count. Taken alone (never while holding the session).
+    count: Mutex<CountSlot>,
     control: Control,
     /// What the app did, for the status bar. Taken last and alone (never held while taking another lock).
     activity: Mutex<ActivityLog>,
@@ -152,6 +175,16 @@ fn idle() -> TransferStatus {
         speed_bps: 0,
         eta_seconds: None,
         wait_seconds: None,
+        message: None,
+    }
+}
+
+const fn no_count() -> CountStatus {
+    CountStatus {
+        chat: None,
+        state: CountState::Idle,
+        read: 0,
+        expected: None,
         message: None,
     }
 }
@@ -446,6 +479,13 @@ impl App {
                     handle: None,
                     report: None,
                 }),
+                histories: Mutex::new(Histories::default()),
+                count: Mutex::new(CountSlot {
+                    status: no_count(),
+                    job: 0,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    handle: None,
+                }),
                 control: Control::new(),
                 activity: Mutex::new(ActivityLog::new()),
             }),
@@ -737,6 +777,9 @@ impl App {
 
     /// Ask Telegram to send the login code.
     pub fn login_phone(&self, input: &LoginPhone) -> Result<AccountStatus, ApiError> {
+        // A new login may be another account: nothing read before is its.
+        lock(&self.inner.histories)?.clear();
+        self.stop_count();
         self.with_session(|s| {
             s.login()
                 .request_code(&input.phone)
@@ -796,6 +839,8 @@ impl App {
         }
         *guard = None;
         lock(&self.inner.search)?.clear();
+        lock(&self.inner.histories)?.clear();
+        self.stop_count();
         self.remember_login(LoginState::LoggedOut);
         self.set_connection(ConnectionState::NotConnected, None);
         if !self.inner.demo {
@@ -847,27 +892,20 @@ impl App {
     /// What a transfer from one chat would do: counts and sizes per type, the ticked selection and the mode that
     /// applies. Downloads and sends nothing; the real client reads the message list of this one chat.
     ///
-    /// Without `full`, the source history is read newest first for [`overview::WALK_BUDGET`] at most: a long one
-    /// answers with what was read by then (`complete: false`, a lower bound) instead of keeping the user waiting.
+    /// The source history is read newest first for [`overview::WALK_BUDGET`] at most: a long one answers with what was
+    /// read by then (`complete: false`, a lower bound) instead of keeping the user waiting; [`App::count_start`] reads
+    /// all of it in the background. A history read once is kept, so the next preview of the chat reads nothing.
     pub fn preview(&self, request: &PreviewRequest) -> Result<PreviewInfo, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;
-            let history = if request.full.unwrap_or(false) {
-                History {
-                    messages: a.messages(chat.id).map_err(|e| telegram(&e))?,
-                    complete: true,
-                }
-            } else {
-                overview::read_within(a, chat.id, overview::WALK_BUDGET, &mut Instant::now)
-                    .map_err(|e| telegram(&e))?
-            };
-            let messages = history.messages;
+            let history = self.history(a, chat.id)?;
+            let messages = &history.messages;
             // The files already in the destination (its newest messages), once the destination is picked.
             let present = self.present_in(a, request.to)?;
             let p = plan::preview_skipping(
                 &chat,
-                &messages,
+                messages,
                 &filter_of(&request.kinds),
                 &Dedupe::new(),
                 request.copy_without_label,
@@ -943,18 +981,194 @@ impl App {
         }
     }
 
+    /// The history of `chat`: kept from an earlier read, else read within [`overview::WALK_BUDGET`] and kept.
+    fn history(&self, a: &mut dyn Account, chat: ChatId) -> Result<Arc<History>, ApiError> {
+        let generation = {
+            let mut kept = lock(&self.inner.histories)?;
+            if let Some(history) = kept.get(chat) {
+                return Ok(history);
+            }
+            kept.generation()
+        };
+        let read = overview::read_within(a, chat, overview::WALK_BUDGET, &mut Instant::now)
+            .map_err(|e| telegram(&e))?;
+        let history = Arc::new(read);
+        lock(&self.inner.histories)?.put(generation, chat, Arc::clone(&history));
+        Ok(history)
+    }
+
+    /// Count the whole history of a source chat in the background, page by page, continuing from what an earlier
+    /// preview read; poll [`App::count_status`], stop with [`App::count_cancel`]. A chat already read whole answers
+    /// `complete` at once. A count of another chat that still runs is stopped.
+    pub fn count_start(&self, request: &CountRequest) -> Result<CountStatus, ApiError> {
+        let (chat, kept, generation, expected) = self.with_account(|a| {
+            let chat = find(a, &self.inner.search, request.chat, Role::Source)?;
+            let (kept, generation) = {
+                let mut histories = lock(&self.inner.histories)?;
+                (histories.get(chat.id), histories.generation())
+            };
+            let expected = match &kept {
+                Some(h) if h.complete => None,
+                // Telegram's counter, for "N of about M"; a count without it still runs.
+                _ => a.chat_counts(chat.id).ok().map(|c| u32_of(c.total)),
+            };
+            Ok((chat.id, kept, generation, expected))
+        })?;
+        let mut slot = lock(&self.inner.count)?;
+        if slot.status.chat == Some(chat) && slot.status.state == CountState::Running {
+            return Ok(slot.status.clone());
+        }
+        slot.cancel.store(true, Ordering::Relaxed);
+        slot.job += 1;
+        slot.cancel = Arc::new(AtomicBool::new(false));
+        if let Some(h) = kept.as_ref().filter(|h| h.complete) {
+            slot.status = CountStatus {
+                chat: Some(chat),
+                state: CountState::Complete,
+                read: u32_of(h.messages.len()),
+                expected: None,
+                message: None,
+            };
+            return Ok(slot.status.clone());
+        }
+        let seed = kept.map_or(
+            Seed {
+                newest_first: Vec::new(),
+                before: None,
+            },
+            |h| Seed {
+                newest_first: h.messages.iter().rev().cloned().collect(),
+                before: h.messages.first().map(|m| m.id),
+            },
+        );
+        slot.status = CountStatus {
+            chat: Some(chat),
+            state: CountState::Running,
+            read: u32_of(seed.newest_first.len()),
+            expected,
+            message: None,
+        };
+        let (app, job, cancel) = (self.clone(), slot.job, Arc::clone(&slot.cancel));
+        // An older thread ends on its own (its flag is set); only the newest one is joined by `wait_count`.
+        slot.handle = Some(std::thread::spawn(move || {
+            app.run_count(job, chat, seed, generation, &cancel);
+        }));
+        Ok(slot.status.clone())
+    }
+
+    /// How far the background count got.
+    pub fn count_status(&self) -> Result<CountStatus, ApiError> {
+        Ok(lock(&self.inner.count)?.status.clone())
+    }
+
+    /// Ask the background count to stop after the current page; what it read is kept.
+    pub fn count_cancel(&self) -> Result<CountStatus, ApiError> {
+        let slot = lock(&self.inner.count)?;
+        slot.cancel.store(true, Ordering::Relaxed);
+        Ok(slot.status.clone())
+    }
+
+    /// Stop a background count without waiting for it (logout, a transfer takes the session).
+    fn stop_count(&self) {
+        if let Ok(slot) = self.inner.count.lock() {
+            slot.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Wait for the background count thread (tests).
+    pub fn wait_count(&self) {
+        let handle = lock(&self.inner.count)
+            .ok()
+            .and_then(|mut s| s.handle.take());
+        if handle.is_some_and(|h| h.join().is_err()) {
+            tracing::error!("the count thread panicked");
+        }
+    }
+
+    /// Update the status of count `job`, unless a newer count replaced it.
+    fn count_update(&self, job: u64, f: impl FnOnce(&mut CountStatus)) {
+        if let Ok(mut slot) = self.inner.count.lock()
+            && slot.job == job
+        {
+            f(&mut slot.status);
+        }
+    }
+
+    /// The thread of a count: one page per session lock (other calls go between pages), until the history ends, the
+    /// cancel flag is set or a call fails. What was read is kept for the previews.
+    fn run_count(&self, job: u64, chat: ChatId, seed: Seed, generation: u64, cancel: &AtomicBool) {
+        let op = self.begin(Note::new(
+            ActivityKind::Preview,
+            ActivityPhase::Start,
+            "activity.count.run",
+        ));
+        let Seed {
+            mut newest_first,
+            mut before,
+        } = seed;
+        let end = loop {
+            if cancel.load(Ordering::Relaxed) {
+                break Ok(false);
+            }
+            let page = self.with_account(|a| {
+                a.history_page(chat, before, overview::PAGE)
+                    .map_err(|e| telegram(&e))
+            });
+            match page {
+                Ok(page) => {
+                    newest_first.extend(page.messages);
+                    let read = u32_of(newest_first.len());
+                    self.count_update(job, |s| s.read = read);
+                    match page.next {
+                        None => break Ok(true),
+                        Some(next) => before = Some(next),
+                    }
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        let read = u32_of(newest_first.len());
+        if end.is_ok() && !newest_first.is_empty() {
+            newest_first.reverse();
+            let complete = matches!(end, Ok(true));
+            let history = Arc::new(History {
+                messages: newest_first,
+                complete,
+            });
+            if let Ok(mut kept) = self.inner.histories.lock() {
+                kept.put(generation, chat, history);
+            }
+        }
+        let (state, message) = match end {
+            Ok(true) => (CountState::Complete, None),
+            Ok(false) => (CountState::Cancelled, None),
+            Err(e) => (CountState::Failed, Some(e.to_string())),
+        };
+        tracing::info!(chat, read, ?state, "history count ended");
+        let mut ended = None;
+        self.count_update(job, |s| {
+            s.state = state;
+            s.read = read;
+            s.message = message;
+            ended = Some(s.clone());
+        });
+        if let Some(status) = ended {
+            self.note(op, activity::count_end(&status));
+        }
+    }
+
     /// The plan of a transfer from one chat as one line per unit (what a start would move, in order), the same lines as
     /// `tgferry-cli copy --dry-run --list`. Capped at [`LIST_LINES_MAX`] lines; `more` counts the units left out of the text.
     pub fn plan_list(&self, request: &PreviewRequest) -> Result<PlanList, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;
-            let messages = a.messages(chat.id).map_err(|e| telegram(&e))?;
+            let history = self.history(a, chat.id)?;
             // The same destination window as the preview, so the list matches its counts.
             let present = self.present_in(a, request.to)?;
             let plan = plan::build_skipping(
                 &chat,
-                &messages,
+                &history.messages,
                 &filter_of(&request.kinds),
                 &Dedupe::new(),
                 request.copy_without_label,
@@ -969,6 +1183,7 @@ impl App {
                 units,
                 more: units.saturating_sub(u32_of(lines.len())),
                 lines,
+                complete: history.complete,
             })
         })
     }
@@ -1030,6 +1245,8 @@ impl App {
             return Err(ApiError::new(ErrorCode::Internal, "no session"));
         };
         self.inner.control.clear();
+        // The transfer takes the session: a count that runs stops (what it read is kept).
+        self.stop_count();
         let mut slot = lock(&self.inner.transfer)?;
         slot.status = TransferStatus {
             state: TransferState::Running,
@@ -1122,9 +1339,13 @@ impl App {
         if let Ok(mut guard) = self.inner.session.lock() {
             *guard = Some(session);
         }
-        // The destination holds more now: the pickers ask again.
+        // The destination holds more now: the pickers ask again, and both chats are read again.
         if let Ok(mut search) = self.inner.search.lock() {
             search.refresh();
+        }
+        if let Ok(mut kept) = self.inner.histories.lock() {
+            kept.forget(request.from);
+            kept.forget(request.to);
         }
         if let (TransferState::FloodWait, Some(seconds)) = (status.state, status.wait_seconds) {
             let until = activity::now_ms().saturating_add(i64::from(seconds) * 1000);
@@ -1315,6 +1536,7 @@ impl App {
             }
             let report = cleanup::delete_moved(a, request.from, &ids);
             lock(&self.inner.search)?.refresh();
+            lock(&self.inner.histories)?.forget(request.from);
             tracing::info!(
                 requested = report.requested,
                 deleted = report.deleted,

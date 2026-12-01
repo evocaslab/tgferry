@@ -1,5 +1,7 @@
 //! Tests of `commands.rs`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -211,15 +213,176 @@ fn the_preview_shows_counts_the_selection_and_the_mode() {
     assert_eq!(bad(4, &["photo"]), ErrorCode::SecretChat);
     assert_eq!(bad(77, &["photo"]), ErrorCode::UnknownChat);
     assert_eq!(p["complete"], true);
-    let full = call(
-        &app,
-        "preview",
-        json!({"from": 1, "kinds": ALL, "copy_without_label": false, "full": true}),
+}
+
+/// An app over the demo account plus chat 9 with `messages` photos, each history page taking `page_delay`; the
+/// shared counter of history reads.
+fn long_chat_app(
+    dir: &std::path::Path,
+    messages: usize,
+    page_delay: Duration,
+) -> (App, Arc<AtomicUsize>) {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let shared = Arc::clone(&reads);
+    let factory: crate::session::Factory = Box::new(move |_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        fake.add_chat(
+            9,
+            "Long chat",
+            tgferry_core::model::ChatKind::Group,
+            false,
+            messages,
+        );
+        fake.reads = Arc::clone(&shared);
+        fake.page_delay = page_delay;
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO);
+    log_in(&app);
+    (app, reads)
+}
+
+/// Poll the count until it is no longer running; every status seen.
+fn count_until_done(app: &App) -> Vec<Value> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut seen = Vec::new();
+    loop {
+        let s = call(app, "count_status", Value::Null);
+        let running = s["state"] == "running";
+        seen.push(s);
+        if !running {
+            return seen;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the count never ended"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn count_all_runs_in_the_background_and_a_counted_chat_is_not_read_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, reads) = long_chat_app(dir.path(), 100_000, Duration::from_millis(1));
+    let asked = std::time::Instant::now();
+    let started = call(&app, "count_start", json!({"chat": 9}));
+    assert!(
+        asked.elapsed() < Duration::from_millis(500),
+        "count_start waits for nothing"
     );
     assert_eq!(
-        (field(&full, "selected"), field(&full, "complete")),
-        (json!(12), json!(true))
+        (field(&started, "state"), field(&started, "expected")),
+        (json!("running"), json!(100_000))
     );
+    let seen = count_until_done(&app);
+    let counts: Vec<u64> = seen.iter().filter_map(|s| s["read"].as_u64()).collect();
+    assert!(counts.windows(2).all(|w| w[0] <= w[1]), "{counts:?}");
+    assert!(
+        counts.iter().any(|n| *n > 0 && *n < 100_000),
+        "the status grows while the walk runs"
+    );
+    let ended = seen.last().expect("a status");
+    assert_eq!(
+        (field(ended, "state"), field(ended, "read")),
+        (json!("complete"), json!(100_000))
+    );
+    app.wait_count();
+
+    let read_so_far = reads.load(Ordering::Relaxed);
+    let p = preview(&app, 9, &ALL, false);
+    assert_eq!(
+        (field(&p, "selected"), field(&p, "complete")),
+        (json!(100_000), json!(true))
+    );
+    let list = call(
+        &app,
+        "plan_list",
+        json!({"from": 9, "kinds": ["photo"], "copy_without_label": false, "max_messages": 3}),
+    );
+    assert_eq!(list["complete"], true);
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        read_so_far,
+        "the counted chat is not read again"
+    );
+    let again = call(&app, "count_start", json!({"chat": 9}));
+    assert_eq!(
+        (field(&again, "state"), field(&again, "read")),
+        (json!("complete"), json!(100_000))
+    );
+}
+
+#[test]
+fn cancel_stops_the_count_keeps_what_it_read_and_a_new_count_continues_from_there() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, reads) = long_chat_app(dir.path(), 100_000, Duration::from_millis(20));
+    call(&app, "count_start", json!({"chat": 9}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while call(&app, "count_status", Value::Null)["read"] == 0 {
+        assert!(std::time::Instant::now() < deadline, "no page was read");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    call(&app, "count_cancel", Value::Null);
+    app.wait_count();
+    let stopped = call(&app, "count_status", Value::Null);
+    let read = stopped["read"].as_u64().expect("read");
+    assert_eq!(stopped["state"], "cancelled");
+    assert!(read > 0 && read < 100_000, "{read}");
+
+    let before = reads.load(Ordering::Relaxed);
+    let p = preview(&app, 9, &["photo"], false);
+    assert_eq!(
+        (field(&p, "selected"), field(&p, "complete")),
+        (json!(read), json!(false))
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        before,
+        "the preview takes what the count read"
+    );
+
+    let resumed = call(&app, "count_start", json!({"chat": 9}));
+    assert_eq!(
+        resumed["read"], read,
+        "a new count starts from what was read"
+    );
+    call(&app, "count_cancel", Value::Null);
+    app.wait_count();
+    assert_eq!(
+        call(&app, "count_status", Value::Null)["state"],
+        "cancelled"
+    );
+}
+
+#[test]
+fn a_second_preview_reads_nothing_until_a_transfer_or_a_logout_changes_the_chat() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, reads) = long_chat_app(dir.path(), 3, Duration::ZERO);
+    preview(&app, 1, &ALL, false);
+    let once = reads.load(Ordering::Relaxed);
+    preview(&app, 1, &["photo"], true);
+    call(
+        &app,
+        "plan_list",
+        json!({"from": 1, "kinds": ALL, "copy_without_label": false}),
+    );
+    assert_eq!(reads.load(Ordering::Relaxed), once);
+
+    start(&app, 1, 5, &["photo"]);
+    app.wait_idle();
+    let after_transfer = reads.load(Ordering::Relaxed);
+    preview(&app, 1, &ALL, false);
+    assert!(
+        reads.load(Ordering::Relaxed) > after_transfer,
+        "a transfer from the chat reads it again"
+    );
+
+    call(&app, "logout", Value::Null);
+    log_in(&app);
+    let after_login = reads.load(Ordering::Relaxed);
+    preview(&app, 1, &ALL, false);
+    assert!(reads.load(Ordering::Relaxed) > after_login);
 }
 
 #[test]

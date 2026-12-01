@@ -15,4 +15,8 @@ lines: Array<string>,
 /**
  * Units not in `lines`.
  */
-more: number, };
+more: number,
+/**
+ * The whole source history was read. False: the plan covers its newest part only (as the preview's `complete`).
+ */
+complete: boolean, };

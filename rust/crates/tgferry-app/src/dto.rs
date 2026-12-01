@@ -354,11 +354,44 @@ pub struct PreviewRequest {
     #[serde(default, flatten)]
     #[ts(flatten)]
     pub range: RangeRequest,
-    /// Read the whole history ("Count all"). Absent or false: the source history is read for a few seconds at most
-    /// and the counts are a lower bound when it did not end (`complete: false`).
-    #[serde(default)]
-    #[ts(optional)]
-    pub full: Option<bool>,
+}
+
+/// Start counting the whole history of one source chat in the background ("Count all").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CountRequest {
+    /// The source chat id.
+    pub chat: i64,
+}
+
+/// Where the count of a whole history stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CountState {
+    /// No count was asked.
+    Idle,
+    /// Reading the history page by page.
+    Running,
+    /// The whole history is read: a preview of this chat now counts all of it.
+    Complete,
+    /// Stopped on request; what was read so far is kept (a preview counts at least that).
+    Cancelled,
+    /// Stopped by an error; `message` has the detail.
+    Failed,
+}
+
+/// The count of a whole history: how far it got.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CountStatus {
+    /// The chat being (or last) counted.
+    pub chat: Option<i64>,
+    /// State.
+    pub state: CountState,
+    /// Messages read so far.
+    pub read: u32,
+    /// About how many messages the chat holds (Telegram's counter), when known.
+    pub expected: Option<u32>,
+    /// Why it failed.
+    pub message: Option<String>,
 }
 
 /// Ask for the quick look at one chat.
@@ -464,7 +497,7 @@ pub struct PreviewInfo {
     /// Left out: the destination chat already holds the file (0 until the request names the destination).
     pub at_destination: u32,
     /// The whole source history was read. False: the read stopped at its time limit, so every count and size above
-    /// is a lower bound ("at least"), from the newest part of the chat; ask again with `full` to count all.
+    /// is a lower bound ("at least"), from the newest part of the chat; `count_start` counts all of it.
     pub complete: bool,
 }
 
@@ -477,6 +510,8 @@ pub struct PlanList {
     pub lines: Vec<String>,
     /// Units not in `lines`.
     pub more: u32,
+    /// The whole source history was read. False: the plan covers its newest part only (as the preview's `complete`).
+    pub complete: bool,
 }
 
 /// Save the report of the last ended transfer.

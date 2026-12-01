@@ -4,6 +4,7 @@ import type {
   ApiError,
   ChatRow,
   ContentType,
+  CountStatus,
   DeleteInfo,
   DeleteResult,
   PlanList,
@@ -11,6 +12,9 @@ import type {
   TransferStatus,
 } from "../api/generated";
 import {
+  countCancel,
+  countStart,
+  countStatus,
   deletePreview,
   deleteRun,
   planList,
@@ -132,14 +136,49 @@ async function run(action: () => Promise<TransferStatus>, byUser = true): Promis
 
 // Each preview asked gets a number; only the answer to the last one counts (another chat or tick asked since).
 let previewAsked = 0;
-// A long chat is read for a few seconds only (the counts are "at least"); the user may ask to count it all, which
-// then holds for this chat.
-const countAll = ref(false);
+// A long chat is read for a few seconds only (the counts are "at least"); the user may ask to count it all. The app
+// counts in the background (the count grows on screen, Cancel stops it) and keeps what it read for the next preview.
+const count = ref<CountStatus | null>(null);
+let countTimer: ReturnType<typeof setInterval> | undefined;
+const counting = computed(() => count.value?.state === "running");
 const partial = computed(() => info.value !== null && !info.value.complete && !previewStale.value);
+const countText = computed(() => {
+  const c = count.value;
+  if (c === null) return null;
+  if (c.state === "running") {
+    return c.expected === null ? t("transfer.counting", c.read) : t("transfer.counting_of", c.read, c.expected);
+  }
+  if (c.state === "cancelled") return t("transfer.count_cancelled", c.read);
+  if (c.state === "failed") return t("transfer.count_failed", c.message ?? "");
+  return null;
+});
 
-function askCountAll(): void {
-  countAll.value = true;
+function stopCountPolling(): void {
+  clearInterval(countTimer);
+  countTimer = undefined;
+}
+
+/** Take a count status for the chat shown; once it is no longer running, the preview reads what it counted. */
+function takeCount(next: CountStatus | undefined): void {
+  if (next === undefined || next.chat !== from.value) return;
+  count.value = next;
+  if (next.state === "running") return;
+  stopCountPolling();
   void loadPreview();
+}
+
+async function askCountAll(): Promise<void> {
+  if (from.value === null || counting.value) return;
+  const chat = from.value;
+  takeCount(await guard(() => countStart(chat), true));
+  if (!counting.value || countTimer !== undefined) return;
+  countTimer = setInterval(() => {
+    void guard(countStatus, false).then(takeCount);
+  }, 500);
+}
+
+async function cancelCount(): Promise<void> {
+  takeCount(await guard(countCancel, true));
 }
 
 /**
@@ -160,9 +199,8 @@ async function loadPreview(): Promise<void> {
   loadingPreview.value = true;
   // The default is every type ticked; keep the choice while the same chat stays selected.
   const dest = to.value ?? undefined;
-  const full = countAll.value;
   const result = await guard(
-    () => preview(chat, ticked.value, copyWithoutLabel.value, limits.value, dest, full),
+    () => preview(chat, ticked.value, copyWithoutLabel.value, limits.value, dest),
     false,
     current,
   );
@@ -212,7 +250,10 @@ function selectChat(): void {
   info.value = null;
   listing.value = null;
   previewStale.value = false;
-  countAll.value = false;
+  // A count of the old chat stops (what it read is kept for when the chat is picked again).
+  if (counting.value) void guard(countCancel, false);
+  stopCountPolling();
+  count.value = null;
   ticked.value = ["text", "photo", "video", "document", "voice_note", "audio", "sticker_gif", "link", "poll_or_location", "other"];
   void loadPreview();
 }
@@ -323,7 +364,10 @@ onMounted(() => {
     if (running.value) void poll();
   }, 500);
 });
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => {
+  clearInterval(timer);
+  stopCountPolling();
+});
 </script>
 
 <template>
@@ -345,10 +389,12 @@ onBeforeUnmount(() => clearInterval(timer));
       <fieldset v-if="source && target" ref="whatStep" class="step" tabindex="-1">
         <legend>{{ t("transfer.step.what") }}</legend>
         <p class="muted">{{ t("transfer.dry_run") }}</p>
-        <p v-if="loadingPreview" class="muted" role="status">
-          {{ countAll ? t("transfer.counting_all") : t("common.loading") }}
+        <p v-if="loadingPreview" class="muted" role="status">{{ t("common.loading") }}</p>
+        <p v-if="countText" class="muted" role="status">
+          {{ countText }}
+          <button v-if="counting" type="button" @click="cancelCount">{{ t("transfer.count_cancel") }}</button>
         </p>
-        <p v-if="partial" class="muted">
+        <p v-if="partial && !counting" class="muted">
           {{ t("transfer.partial") }}
           <button type="button" :disabled="running || loadingPreview" @click="askCountAll">
             {{ t("transfer.count_all") }}
@@ -437,6 +483,7 @@ onBeforeUnmount(() => clearInterval(timer));
                 <li v-for="(line, i) in listing.lines" :key="i">{{ line }}</li>
               </ul>
               <p v-if="listing.more > 0" class="muted">{{ t("transfer.list.more", listing.more) }}</p>
+              <p v-if="!listing.complete" class="muted">{{ t("transfer.list.partial") }}</p>
             </template>
           </div>
         </template>
