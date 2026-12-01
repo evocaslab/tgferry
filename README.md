@@ -1,7 +1,16 @@
 # tgferry
 
-tgferry ferries messages between two chats of one Telegram account, by content type. Rust core, a CLI and a desktop
-window (Tauri 2 + Vue 3), Ukrainian (default) and English. A project of `evocaslab`, formerly named `tg-media-move`.
+tgferry moves messages between two chats of one Telegram account, by content type, for a person who runs it on their
+own account.
+
+- **What.** A Rust core with a CLI and a desktop window (Tauri 2 + Vue 3), in Ukrainian (default) and English, with a
+  dry-run preview, dedupe, backoff, pause and resume.
+- **Why.** Sorting media between chats by hand is slow; tgferry picks messages by type and resumes from a state file
+  after a stop.
+- **How.** Download the archive for your system ([Portable download](#portable-download)), check its `.sha256`,
+  unpack and run.
+
+A project of `evocaslab`, formerly named `tg-media-move`.
 
 tgferry is an independent tool that uses the Telegram API with your own `api_id`; it is not made, endorsed or
 supported by Telegram. Brand: [docs/brand.md](docs/brand.md).
