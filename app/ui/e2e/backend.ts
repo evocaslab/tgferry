@@ -146,6 +146,9 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
           at_destination: 0,
           complete: true,
         }),
+        count_start: (a) => ({ chat: a.chat, state: "complete", read: 240, expected: null, message: null }),
+        count_status: () => ({ chat: null, state: "idle", read: 0, expected: null, message: null }),
+        count_cancel: () => ({ chat: null, state: "idle", read: 0, expected: null, message: null }),
         chat_overview: (a) => ({
           chat: a.chat,
           title: "Родина",

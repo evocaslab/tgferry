@@ -113,6 +113,15 @@ pub const COMMANDS: &[Command] = &[
     cmd!("plan_list", "PreviewRequest", "PlanList", |app, v| {
         to_json(app.plan_list(&args(v)?)?)
     }),
+    cmd!("count_start", "CountRequest", "CountStatus", |app, v| {
+        to_json(app.count_start(&args(v)?)?)
+    }),
+    cmd!("count_status", "void", "CountStatus", |app, _v| {
+        to_json(app.count_status()?)
+    }),
+    cmd!("count_cancel", "void", "CountStatus", |app, _v| {
+        to_json(app.count_cancel()?)
+    }),
     cmd!(
         "report_save",
         "ReportSaveRequest",

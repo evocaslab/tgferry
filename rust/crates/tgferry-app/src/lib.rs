@@ -7,6 +7,7 @@ pub mod bindings;
 pub mod commands;
 pub mod dto;
 pub mod guide;
+pub mod histories;
 pub mod session;
 pub mod texts;
 

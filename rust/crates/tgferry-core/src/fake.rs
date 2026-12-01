@@ -2,6 +2,9 @@
 //! CLI's `--demo` and the app's demo mode.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use crate::chat_ref::ChatRef;
 use crate::login::{Login, LoginStep};
@@ -152,6 +155,11 @@ pub struct FakeAccount {
     pub deleted: Vec<(ChatId, Vec<MessageId>)>,
     /// Requests counted per call, so a test sees how often "Telegram" was asked.
     pub calls: Calls,
+    /// History reads ([`Account::history_page`] and [`Account::messages`]), shared with every clone, so a test sees
+    /// them while the fake sits inside an app.
+    pub reads: Arc<AtomicUsize>,
+    /// How long each [`Account::history_page`] takes (a slow chat for tests of a walk that runs a while).
+    pub page_delay: Duration,
 }
 
 /// How many times each listing call reached the fake account.
@@ -384,6 +392,7 @@ impl Account for FakeAccount {
 
     fn messages(&mut self, chat: ChatId) -> CallResult<Vec<Message>> {
         self.calls.history += 1;
+        self.reads.fetch_add(1, Ordering::Relaxed);
         self.scripted()?;
         Ok(self.messages.get(&chat).cloned().unwrap_or_default())
     }
@@ -403,6 +412,10 @@ impl Account for FakeAccount {
         limit: usize,
     ) -> CallResult<HistoryPage> {
         self.calls.pages += 1;
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        if !self.page_delay.is_zero() {
+            std::thread::sleep(self.page_delay);
+        }
         self.scripted()?;
         let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         Ok(page_of(history, before, limit))

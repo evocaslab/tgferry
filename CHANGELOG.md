@@ -5,6 +5,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- "Count all" counts the whole chat in the background: the screen shows how many messages were read so far (of
+  about how many, from Telegram's counter) and a button to stop; a stopped count keeps what it read, and the next
+  "Count all" continues from there. New commands `count_start`, `count_status`, `count_cancel`; the preview's `full`
+  field is gone.
+- A chat's history read once (by a preview, the list or a count) is kept while the app runs, so the next preview or
+  list of that chat reads nothing; it is read again after a transfer or delete from it, a logout or another login.
+  The list (`plan_list`) reads within the same few seconds as the preview and says when it covers only the newest
+  part (`complete`).
+
 ## [0.2.8] - 2026-12-01
 
 ### Added
