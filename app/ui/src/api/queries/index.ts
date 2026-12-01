@@ -3,6 +3,7 @@ import type {
   AboutInfo,
   AccountStatus,
   ActivityPage,
+  ChatOverview,
   ChatSearchResult,
   CredentialsInfo,
   ContentType,
@@ -72,14 +73,28 @@ export function limitFields(l: TransferLimits): Pick<PreviewRequest, "since" | "
 const NO_LIMITS: TransferLimits = { since: "", until: "" };
 /** The destination, once it is picked (the preview then counts the files already there). */
 const toField = (to: number | undefined): { to?: number } => (to === undefined ? {} : { to });
+/**
+ * The dry run of a transfer. A long chat is read for a few seconds only (`complete` false: the counts are a lower
+ * bound); `full` reads the whole history, as long as it takes.
+ */
 export const preview = (
   from: number,
   kinds: ContentType[],
   copyWithoutLabel: boolean,
   limits: TransferLimits = NO_LIMITS,
   to?: number,
+  full = false,
 ): Promise<PreviewInfo> =>
-  call("preview", { from, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits), ...toField(to) });
+  call("preview", {
+    from,
+    kinds,
+    copy_without_label: copyWithoutLabel,
+    ...limitFields(limits),
+    ...toField(to),
+    ...(full ? { full } : {}),
+  });
+/** The quick look at a chat: counts and its newest messages, without reading the history. */
+export const chatOverview = (chat: number): Promise<ChatOverview> => call("chat_overview", { chat });
 /** The plan as one line per unit, for the same selection (and destination) as the preview. */
 export const planList = (
   from: number,

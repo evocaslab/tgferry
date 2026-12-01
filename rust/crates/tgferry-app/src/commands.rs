@@ -101,6 +101,12 @@ pub const COMMANDS: &[Command] = &[
     cmd!("delete_run", "DeleteRequest", "DeleteResult", |app, v| {
         to_json(app.delete_run(&args(v)?)?)
     }),
+    cmd!(
+        "chat_overview",
+        "ChatOverviewRequest",
+        "ChatOverview",
+        |app, v| { to_json(app.chat_overview(&args(v)?)?) }
+    ),
     cmd!("preview", "PreviewRequest", "PreviewInfo", |app, v| {
         to_json(app.preview(&args(v)?)?)
     }),

@@ -37,6 +37,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.session.forgotten",
     "activity.chats.fetch",
     "activity.chats.ok",
+    "activity.overview.fetch",
+    "activity.overview.ok",
     "activity.preview.fetch",
     "activity.preview.ok",
     "activity.plan.fetch",
@@ -228,6 +230,11 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
                     .map_or(0, Vec::len);
                 ("activity.chats.ok", vec![n.to_string()])
             }),
+        ),
+        "chat_overview" => (
+            K::Preview,
+            "activity.overview.fetch",
+            From(|v| ("activity.overview.ok", vec![num(v, "total")])),
         ),
         "preview" => (
             K::Preview,

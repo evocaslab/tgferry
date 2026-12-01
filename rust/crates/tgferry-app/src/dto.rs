@@ -354,6 +354,64 @@ pub struct PreviewRequest {
     #[serde(default, flatten)]
     #[ts(flatten)]
     pub range: RangeRequest,
+    /// Read the whole history ("Count all"). Absent or false: the source history is read for a few seconds at most
+    /// and the counts are a lower bound when it did not end (`complete: false`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub full: Option<bool>,
+}
+
+/// Ask for the quick look at one chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ChatOverviewRequest {
+    /// The chat id.
+    pub chat: i64,
+}
+
+/// Messages of one content type (no size: counted without reading the history).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct KindCount {
+    /// The content type.
+    pub kind: ContentType,
+    /// Messages of the type.
+    pub count: u32,
+}
+
+/// One of the newest messages of a chat, as the overview shows it (nothing downloaded).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RecentMessage {
+    /// Message id.
+    pub id: i32,
+    /// When it was sent (Unix seconds); 0 when unknown.
+    pub date: i64,
+    /// What it is.
+    pub kind: ContentType,
+    /// Who sent it, when known.
+    pub sender: Option<String>,
+    /// The text or caption, one line, cut.
+    pub text: Option<String>,
+    /// The file name of a document.
+    pub file_name: Option<String>,
+    /// The file size in bytes (0 without a file).
+    pub size: u64,
+}
+
+/// The quick look at one chat: what it holds and its newest messages, so the user sees it is the right chat. Read
+/// without walking the history (a few requests whatever the chat's size).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ChatOverview {
+    /// The chat id.
+    pub chat: i64,
+    /// Title.
+    pub title: String,
+    /// All messages of the chat.
+    pub total: u32,
+    /// Messages per content type, only the types the chat has, in the fixed order of the UI.
+    pub kinds: Vec<KindCount>,
+    /// The counts are exact. False: from Telegram's counters, which are close but not exact per type.
+    pub exact: bool,
+    /// The newest messages (at most 5), oldest first.
+    pub recent: Vec<RecentMessage>,
 }
 
 /// The optional limits of a transfer; the same fields in the preview and start requests. An empty or absent date is
@@ -405,6 +463,9 @@ pub struct PreviewInfo {
     pub skipped_by_limit: u32,
     /// Left out: the destination chat already holds the file (0 until the request names the destination).
     pub at_destination: u32,
+    /// The whole source history was read. False: the read stopped at its time limit, so every count and size above
+    /// is a lower bound ("at least"), from the newest part of the chat; ask again with `full` to count all.
+    pub complete: bool,
 }
 
 /// The plan as text: one line per unit (first message id, kind, size, album members, whether a caption exists).

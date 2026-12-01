@@ -53,4 +53,9 @@ skipped_by_limit: number,
 /**
  * Left out: the destination chat already holds the file (0 until the request names the destination).
  */
-at_destination: number, };
+at_destination: number,
+/**
+ * The whole source history was read. False: the read stopped at its time limit, so every count and size above
+ * is a lower bound ("at least"), from the newest part of the chat; ask again with `full` to count all.
+ */
+complete: boolean, };

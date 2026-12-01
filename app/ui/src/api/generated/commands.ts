@@ -3,6 +3,8 @@ import type { AboutInfo } from "./AboutInfo";
 import type { AccountStatus } from "./AccountStatus";
 import type { ActivityPage } from "./ActivityPage";
 import type { ActivitySince } from "./ActivitySince";
+import type { ChatOverview } from "./ChatOverview";
+import type { ChatOverviewRequest } from "./ChatOverviewRequest";
 import type { ChatQuery } from "./ChatQuery";
 import type { ChatSearchResult } from "./ChatSearchResult";
 import type { CredentialsInfo } from "./CredentialsInfo";
@@ -40,6 +42,7 @@ export interface CommandMap {
   chat_search: { args: ChatQuery; returns: ChatSearchResult };
   delete_preview: { args: void; returns: DeleteInfo };
   delete_run: { args: DeleteRequest; returns: DeleteResult };
+  chat_overview: { args: ChatOverviewRequest; returns: ChatOverview };
   preview: { args: PreviewRequest; returns: PreviewInfo };
   plan_list: { args: PreviewRequest; returns: PlanList };
   report_save: { args: ReportSaveRequest; returns: ReportSaved };
@@ -69,6 +72,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "chat_search",
   "delete_preview",
   "delete_run",
+  "chat_overview",
   "preview",
   "plan_list",
   "report_save",

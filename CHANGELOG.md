@@ -5,6 +5,16 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A chat picked as the source shows at once what it holds: its message count per content type and its 5 newest
+  messages (date, sender, type, one line of text or the file name), from Telegram's counters and one short page,
+  whatever the chat's size; nothing is downloaded. New command `chat_overview`.
+
+### Changed
+
+- The preview of a long chat reads its history for 3 seconds at most and then says the counts are "at least" this
+  much, from the newest part; a "Count all" button reads the whole chat. The transfer itself still reads everything.
 ## [0.2.7] - 2026-11-30
 
 ### Changed

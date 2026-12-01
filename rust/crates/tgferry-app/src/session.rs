@@ -5,6 +5,7 @@ use tgferry_core::config;
 use tgferry_core::fake::{DemoLogin, FakeAccount};
 use tgferry_core::login::{Login, LoginStep};
 use tgferry_core::model::{ChatId, ChatInfo, ContentStats, Message, MessageId};
+use tgferry_core::overview::{ChatCounts, HistoryPage};
 use tgferry_core::paths::AppPaths;
 use tgferry_core::traits::{Account, CallResult};
 
@@ -95,6 +96,23 @@ impl Account for DemoSession {
 
     fn chat_content(&mut self, chat: ChatId) -> CallResult<ContentStats> {
         self.fake().chat_content(chat)
+    }
+
+    fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {
+        self.fake().recent_messages(chat, limit)
+    }
+
+    fn chat_counts(&mut self, chat: ChatId) -> CallResult<ChatCounts> {
+        self.fake().chat_counts(chat)
+    }
+
+    fn history_page(
+        &mut self,
+        chat: ChatId,
+        before: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<HistoryPage> {
+        self.fake().history_page(chat, before, limit)
     }
 
     fn resolve(&mut self, reference: &str) -> CallResult<ChatInfo> {
