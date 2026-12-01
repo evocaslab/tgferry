@@ -15,6 +15,11 @@ versioning: [SemVer](https://semver.org/).
 
 - The preview of a long chat reads its history for 3 seconds at most and then says the counts are "at least" this
   much, from the newest part; a "Count all" button reads the whole chat. The transfer itself still reads everything.
+## [0.2.7] - 2026-11-30
+
+### Changed
+
+- Test: assert message names the chat id, not its title (CodeQL rust/cleartext-logging #1) (3023c85)
 
 ## [0.2.6] - 2026-11-29
 
