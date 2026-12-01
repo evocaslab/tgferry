@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-01
+
 ### Added
 
 - A chat picked as the source shows at once what it holds: its message count per content type and its 5 newest
