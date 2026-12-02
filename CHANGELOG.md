@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-02
+
 ### Changed
 
 - The About tab shows the licence, the source address (with a copy button) and the "not affiliated with Telegram"
