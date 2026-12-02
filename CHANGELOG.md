@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The About tab shows the licence, the source address (with a copy button) and the "not affiliated with Telegram"
+  line, and has a "Copy details for a bug report" button (version and build only, no folders)
+  (B-261202-long-chats-type-filter-progress-pins, step 8 in part, R-2612030112-021f).
+
 ## [0.2.11] - 2026-12-02
 
 ### Changed

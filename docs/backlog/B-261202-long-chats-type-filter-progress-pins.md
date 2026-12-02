@@ -70,6 +70,10 @@ mark for chats and the last selection saved; an "About"; maybe other optimisatio
   one read of the transfer run and the CLI, with a test. Open: the real client's per-kind `messages.search` override in
   `mtproto.rs` (needs a real account to check), the preview from counters, steps 3-9.
 
+- 2026-12-03 (autopilot, R-2612030112-021f): step 8 in part landed: About shows licence, source address, the
+  not-affiliated line and a bug-report "copy details" button (test `about.test.ts`). Open in step 8: an "open folder"
+  button (needs a shell/opener permission the window does not have; the paths stay copyable) and the guide line.
+
 ## Not in scope
 
 - Moving between two different accounts; a new transport. Changing the dedupe rule.

@@ -40,6 +40,24 @@ export function buildErrorDetails(error: Pick<ApiError, "code" | "message">, bui
   return lines.join("\n");
 }
 
+/** The text behind "Copy details" of the About tab: version, commit, build date and the mode. No folders (they hold
+ * the user name) and nothing else. */
+export function buildAboutDetails(info: {
+  version: string;
+  commit: string;
+  build_date: string;
+  demo: boolean;
+  real_client: boolean;
+}): string {
+  return [
+    `version: ${info.version}`,
+    `commit: ${info.commit}`,
+    `build date: ${info.build_date}`,
+    `real client: ${info.real_client ? "yes" : "no"}`,
+    `demo account: ${info.demo ? "yes" : "no"}`,
+  ].join("\n");
+}
+
 /** The final report of a transfer as plain text, in the language of `t`. */
 export function buildReport(
   status: TransferStatus,
