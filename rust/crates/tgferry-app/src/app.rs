@@ -329,6 +329,20 @@ fn limits_of(range: &RangeRequest) -> Result<plan::Limits, ApiError> {
     .map_err(|e| ApiError::new(ErrorCode::BadDateRange, e.to_string()))
 }
 
+/// The ticked kinds of a request and the source messages of those kinds only: a long chat is not read for kinds that
+/// will not move.
+fn read_ticked(
+    account: &mut dyn Account,
+    from: ChatId,
+    request: &TransferRequest,
+) -> Result<(ContentFilter, Vec<Message>), String> {
+    let kinds = filter_of(&request.kinds);
+    let messages = account
+        .messages_of(from, &kinds)
+        .map_err(|e| e.to_string())?;
+    Ok((kinds, messages))
+}
+
 fn filter_of(kinds: &[ContentType]) -> ContentFilter {
     ContentFilter::only(kinds.iter().map(|k| ContentKind::from(*k)))
 }
@@ -1383,13 +1397,13 @@ impl App {
             Lookup::Seen,
         )
         .map_err(|e| e.to_string())?;
-        let messages = account.messages(pair.from.id).map_err(|e| e.to_string())?;
+        let (kinds, messages) = read_ticked(account, pair.from.id, request)?;
         // What an interrupted earlier run (or the user) already put in the destination is not sent again.
         let present = present::read(account, pair.to.id).map_err(|e| e.to_string())?;
         let plan = plan::build_skipping(
             &pair.from,
             &messages,
-            &filter_of(&request.kinds),
+            &kinds,
             &Dedupe::new(),
             request.copy_without_label,
             &limits_of(&request.range).map_err(|e| e.message)?,

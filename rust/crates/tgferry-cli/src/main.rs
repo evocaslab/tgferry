@@ -445,7 +445,7 @@ fn run(
             } else {
                 ContentFilter::only(kinds)
             };
-            let messages = call(account.messages(from))?;
+            let messages = call(account.messages_of(from, &filter))?;
             let path = state_file.unwrap_or_else(|| paths.state_file("default"));
             let mut store = FileStore::new(path);
             let known = store.load().map_err(transfer::RunError::from)?.copied;
