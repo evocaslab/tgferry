@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-02
+
 ### Changed
 
 - The Transfer screen starts with no content type ticked (Start stays off until one is), has "Select all" and "Clear
