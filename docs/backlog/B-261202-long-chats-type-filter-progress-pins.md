@@ -66,6 +66,10 @@ mark for chats and the last selection saved; an "About"; maybe other optimisatio
   types saved in `localStorage` (UI-only; a per-account settings file and the last chats are still open). Open: steps
   1 (settings file, last chats), 2-6 (server-side filter, streaming, progress, safety), 7, 8, and the real-chat run.
 
+- 2026-12-02 (autopilot): step 2 in part landed: `Account::messages_of(chat, filter)` (default: read and filter) is the
+  one read of the transfer run and the CLI, with a test. Open: the real client's per-kind `messages.search` override in
+  `mtproto.rs` (needs a real account to check), the preview from counters, steps 3-9.
+
 ## Not in scope
 
 - Moving between two different accounts; a new transport. Changing the dedupe rule.

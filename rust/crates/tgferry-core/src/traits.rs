@@ -1,7 +1,7 @@
 //! What the transfer needs from Telegram, as traits. The real `MTProto` client and the test fakes both implement them.
 
 use crate::chat_ref;
-use crate::model::{ChatId, ChatInfo, ContentStats, Message, MessageId};
+use crate::model::{ChatId, ChatInfo, ContentFilter, ContentStats, Message, MessageId};
 use crate::overview::{ChatCounts, HistoryPage, Peek};
 
 /// A page of a history held in memory, oldest first: at most `limit` messages older than `before`, newest first, and
@@ -84,6 +84,14 @@ pub trait Account {
     }
     /// All messages of one chat, oldest first.
     fn messages(&mut self, chat: ChatId) -> CallResult<Vec<Message>>;
+    /// The messages of one chat whose kind `filter` allows, oldest first. A plan of a long chat needs only the ticked
+    /// kinds: the real client may ask Telegram per kind (`messages.search` with the matching filter) instead of
+    /// reading every page. The default reads the whole history and filters it here.
+    fn messages_of(&mut self, chat: ChatId, filter: &ContentFilter) -> CallResult<Vec<Message>> {
+        let mut all = self.messages(chat)?;
+        all.retain(|m| filter.allows(m.kind));
+        Ok(all)
+    }
     /// The newest `limit` messages of one chat, oldest first: a bounded window onto a history, read to see what a
     /// destination already holds (see [`DESTINATION_WINDOW`]). The default takes the tail of [`Account::messages`]; the
     /// real client asks Telegram for just that many, newest first.
@@ -164,7 +172,7 @@ pub trait Account {
 mod tests {
     use super::*;
     use crate::fake::FakeAccount;
-    use crate::model::ContentKind;
+    use crate::model::{ContentFilter, ContentKind};
 
     #[test]
     fn the_default_resolve_finds_an_id_or_a_username_among_the_chats() {
@@ -182,6 +190,18 @@ mod tests {
             account.resolve("two words"),
             Err(TransferError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn messages_of_returns_only_the_allowed_kinds() {
+        let mut account = FakeAccount::demo();
+        let chat = account.chats().expect("chats")[0].id;
+        let only = ContentFilter::only([ContentKind::Photo]);
+        let got = account.messages_of(chat, &only).expect("messages");
+        assert!(got.iter().all(|m| m.kind == ContentKind::Photo));
+        let all = account.messages(chat).expect("all");
+        let photos = all.iter().filter(|m| m.kind == ContentKind::Photo).count();
+        assert_eq!(got.len(), photos);
     }
 
     #[test]
