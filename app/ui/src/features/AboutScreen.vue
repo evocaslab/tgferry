@@ -2,9 +2,16 @@
 import { onMounted, ref } from "vue";
 import type { AboutInfo, ApiError } from "../api/generated";
 import { about, toApiError } from "../api/queries";
+import { buildAboutDetails } from "../copyDetails";
 import { t } from "../i18n";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
+
+/** Shown as text with a copy button: the webview has no permission to open links (capabilities/default.json). */
+const SOURCE_URL = "https://github.com/evocaslab/tgferry";
+
+const copyAllLabel = t("about.copy_all");
+const copyAllWhat = t("about.copy_all_what");
 
 const info = ref<AboutInfo | null>(null);
 const error = ref<ApiError | null>(null);
@@ -37,6 +44,16 @@ onMounted(async () => {
       <dd><code>{{ info.logs }}</code> <CopyButton :text="info.logs" :what="t('about.logs')" /></dd>
       <dt>{{ t("about.cache") }}</dt>
       <dd><code>{{ info.cache }}</code> <CopyButton :text="info.cache" :what="t('about.cache')" /></dd>
+      <dt>{{ t("about.licence") }}</dt>
+      <dd data-testid="licence">{{ t("about.licence_value") }}</dd>
+      <dt>{{ t("about.source") }}</dt>
+      <dd>
+        <code>{{ SOURCE_URL }}</code> <CopyButton :text="SOURCE_URL" :what="t('about.source')" />
+      </dd>
     </dl>
+    <p v-if="info" class="muted" data-testid="disclaimer">{{ t("about.disclaimer") }}</p>
+    <p v-if="info">
+      <CopyButton :text="() => buildAboutDetails(info!)" :what="copyAllWhat" :label="copyAllLabel" />
+    </p>
   </section>
 </template>
