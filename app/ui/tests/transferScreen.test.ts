@@ -484,7 +484,7 @@ describe("TransferScreen errors", () => {
       w.find('[role="group"] input[type="checkbox"]').element as HTMLInputElement | undefined;
     const box = photo();
     box?.focus();
-    await w.find('[role="group"] input[type="checkbox"]').setValue(false);
+    await w.find('[role="group"] input[type="checkbox"]').setValue(true);
     await flushPromises();
     // The refresh is out: the same checkbox stays mounted and focused, the group says it is busy.
     expect(photo()).toBe(box);
@@ -494,6 +494,51 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.find('[role="group"]').attributes("aria-busy")).toBe("false");
     expect(document.activeElement).toBe(box);
+    w.unmount();
+  });
+
+  it("starts with no type ticked; Select all and Clear all change the set and Start follows", async () => {
+    localStorage.clear();
+    transferStatus.mockResolvedValue({ ...running, state: "idle" });
+    preview.mockResolvedValue(counts);
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    w.findAllComponents(ChatPicker)[0]?.vm.$emit("update:modelValue", source);
+    await flushPromises();
+    w.findAllComponents(ChatPicker)[1]?.vm.$emit("update:modelValue", { ...source, id: 3 });
+    await flushPromises();
+    const boxes = (): HTMLInputElement[] =>
+      w.findAll('[role="group"] input[type="checkbox"]').map((b) => b.element as HTMLInputElement);
+    const start = (): HTMLButtonElement => w.find('button[type="submit"]').element as HTMLButtonElement;
+    const button = (key: string): ReturnType<typeof w.find> =>
+      w.findAll("button").find((b) => b.text() === key) ?? w.find("#none");
+    expect(boxes().some((b) => b.checked)).toBe(false);
+    expect(start().disabled).toBe(true);
+    expect(w.text()).toContain("transfer.kinds_pick");
+    await button("transfer.kinds_all").trigger("click");
+    await flushPromises();
+    expect(boxes().some((b) => b.checked)).toBe(true);
+    expect(start().disabled).toBe(false);
+    expect(JSON.parse(localStorage.getItem("tgferry.ticked") ?? "[]").length).toBeGreaterThan(0);
+    await button("transfer.kinds_none").trigger("click");
+    await flushPromises();
+    expect(boxes().some((b) => b.checked)).toBe(false);
+    expect(start().disabled).toBe(true);
+    w.unmount();
+  });
+
+  it("restores the last ticked types when a chat is picked", async () => {
+    localStorage.setItem("tgferry.ticked", JSON.stringify(["photo"]));
+    transferStatus.mockResolvedValue({ ...running, state: "idle" });
+    preview.mockResolvedValue(counts);
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    w.findAllComponents(ChatPicker)[0]?.vm.$emit("update:modelValue", source);
+    await flushPromises();
+    w.findAllComponents(ChatPicker)[1]?.vm.$emit("update:modelValue", { ...source, id: 3 });
+    await flushPromises();
+    expect(preview).toHaveBeenLastCalledWith(source.id, ["photo"], expect.anything(), expect.anything(), 3);
+    localStorage.clear();
     w.unmount();
   });
 
@@ -515,7 +560,7 @@ describe("TransferScreen errors", () => {
     expect(w.text()).toContain("transfer.selected");
     const box = group().find('input[type="checkbox"]');
     (box.element as HTMLInputElement).focus();
-    await box.setValue(false);
+    await box.setValue(true);
     await flushPromises();
     // The refresh failed: the error shows, the counts and "N selected" of before are gone, the checkbox stays.
     expect(w.find('[role="alert"]').text()).toContain("error.busy");
@@ -524,7 +569,7 @@ describe("TransferScreen errors", () => {
     expect(w.text()).not.toContain("transfer.selected");
     expect(document.activeElement).toBe(box.element);
     // The next answer brings them back.
-    await box.setValue(true);
+    await box.setValue(false);
     await flushPromises();
     expect(group().text()).toContain("content.photo: 2");
     expect(w.text()).toContain("transfer.selected");

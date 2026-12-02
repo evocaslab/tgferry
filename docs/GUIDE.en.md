@@ -42,7 +42,8 @@ again, and switch off any VPN.
 1. Open the Transfer screen. Step 1: pick the chat to move FROM. Your recent chats show at once; to find another one,
    type a part of its title, an @username, a t.me link or an id, and wait a moment. Step 2: pick the chat to move TO
    (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat.
-2. Step 3: tick what to move: text, photos, videos, files and so on. Untick what you do not need.
+2. Step 3: tick what to move: text, photos, videos, files and so on. Nothing is ticked at first: tick the types you need, or press "Select all" (or "Clear all"). The choice is
+   remembered for next time.
 3. Look at the preview: how many messages will move. Nothing moves yet.
 4. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
    moved twice.

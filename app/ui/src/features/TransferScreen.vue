@@ -254,13 +254,40 @@ function selectChat(): void {
   if (counting.value) void guard(countCancel, false);
   stopCountPolling();
   count.value = null;
-  ticked.value = ["text", "photo", "video", "document", "voice_note", "audio", "sticker_gif", "link", "poll_or_location", "other"];
+  // The default is no type: a long chat is moved by picking the types, never by accident (the saved choice returns).
+  ticked.value = loadTicked();
+  void loadPreview();
+}
+
+const TICKED_KEY = "tgferry.ticked";
+
+/** The last ticked types, kept in this browser profile (a convenience: no storage gives none). */
+function loadTicked(): ContentType[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(TICKED_KEY) ?? "[]");
+    return Array.isArray(saved) ? (saved.filter((k) => typeof k === "string") as ContentType[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function setTicked(kinds: ContentType[]): void {
+  ticked.value = kinds;
+  try {
+    localStorage.setItem(TICKED_KEY, JSON.stringify(kinds));
+  } catch {
+    // Not saved; the choice still works for this run.
+  }
   void loadPreview();
 }
 
 function toggleKind(kind: ContentType, on: boolean): void {
-  ticked.value = on ? [...ticked.value, kind] : ticked.value.filter((k) => k !== kind);
-  void loadPreview();
+  setTicked(on ? [...ticked.value, kind] : ticked.value.filter((k) => k !== kind));
+}
+
+/** Tick every type that has messages (a type with none stays off), or clear them all. */
+function tickAll(on: boolean): void {
+  setTicked(on ? (info.value?.kinds ?? []).filter((k) => previewStale.value || k.count > 0).map((k) => k.kind) : []);
 }
 
 /** Seconds as h:mm:ss or m:ss (language neutral). */
@@ -402,6 +429,13 @@ onBeforeUnmount(() => {
         </p>
         <div v-if="info" role="group" aria-labelledby="kinds-label" :aria-busy="loadingPreview">
           <p id="kinds-label" class="muted">{{ t("transfer.kinds") }}</p>
+          <p>
+            <button type="button" :disabled="running" @click="tickAll(true)">{{ t("transfer.kinds_all") }}</button>
+            <button type="button" :disabled="running || ticked.length === 0" @click="tickAll(false)">
+              {{ t("transfer.kinds_none") }}
+            </button>
+          </p>
+          <p v-if="ticked.length === 0" class="muted" role="status">{{ t("transfer.kinds_pick") }}</p>
           <label v-for="k in info.kinds" :key="k.kind" class="check">
             <input
               type="checkbox"

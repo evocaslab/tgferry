@@ -60,6 +60,12 @@ mark for chats and the last selection saved; an "About"; maybe other optimisatio
    a "copy details" button for a bug report. English and Ukrainian.
 9. Guide (`docs/GUIDE.md`, `docs/GUIDE.en.md`) and the README updated in the same branch.
 
+## Progress
+
+- 2026-12-02 (autopilot): step 1 in part landed: default none ticked, Select all / Clear all, Start hint, last ticked
+  types saved in `localStorage` (UI-only; a per-account settings file and the last chats are still open). Open: steps
+  1 (settings file, last chats), 2-6 (server-side filter, streaming, progress, safety), 7, 8, and the real-chat run.
+
 ## Not in scope
 
 - Moving between two different accounts; a new transport. Changing the dedupe rule.

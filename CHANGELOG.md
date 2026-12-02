@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Transfer screen starts with no content type ticked (Start stays off until one is), has "Select all" and "Clear
+  all", and remembers the last ticked types (B-261202-long-chats-type-filter-progress-pins, step 1 in part).
+
 ## [0.2.9] - 2026-12-01
 
 ### Changed
