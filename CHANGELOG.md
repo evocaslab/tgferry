@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-02
+
+### Changed
+
+- feat: Account::messages_of reads only the ticked kinds (B-261202-long-chats-type-filter-progress-pins, R-2612021820-4911) (e64eecd)
+
 ## [0.2.10] - 2026-12-02
 
 ### Changed
