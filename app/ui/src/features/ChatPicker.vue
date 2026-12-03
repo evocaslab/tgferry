@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import AppIcon, { type IconName } from "./AppIcon.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
+import { isPinned, pinnedFirst, togglePin } from "../pins";
 
 /** Wait this long after the last keystroke before asking the backend (FloodWait: no request per keystroke). */
 const DEBOUNCE_MS = 400;
@@ -41,7 +42,7 @@ let sequence = 0;
 const hint = computed(() => t("picker.search"));
 const idLabel = computed(() => t("copy.chat_id"));
 const linkLabel = computed(() => t("copy.chat_link"));
-const shown = computed(() => (result.value?.chats ?? []).filter((c) => c.id !== props.exclude));
+const shown = computed(() => pinnedFirst((result.value?.chats ?? []).filter((c) => c.id !== props.exclude)));
 const heading = computed(() => {
   switch (result.value?.found_by) {
     case "recent":
@@ -103,9 +104,9 @@ async function pick(row: ChatRow): Promise<void> {
   if (active === null || active === document.body) changeButton.value?.focus();
 }
 
-/** The enabled result buttons, in order. */
+/** The enabled result buttons, in order (the pin stars are reached with Tab). */
 function rows(): HTMLButtonElement[] {
-  return [...(list.value?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+  return [...(list.value?.querySelectorAll<HTMLButtonElement>("button:not(:disabled):not(.pin)") ?? [])];
 }
 
 /** Arrow keys: from the field into the list, up and down the list, back to the field above the first row. */
@@ -149,6 +150,8 @@ async function change(): Promise<void> {
 
 const KIND_ICONS: Record<string, IconName> = { private: "user", group: "users", channel: "megaphone", secret: "lock" };
 const kindIcon = (kind: string): IconName => KIND_ICONS[kind] ?? "users";
+
+const pinLabel = (c: ChatRow): string => (isPinned(c.id) ? t("picker.unpin", rowText(c)) : t("picker.pin", rowText(c)));
 
 function rowText(c: ChatRow): string {
   const title = c.title || (c.deleted ? t("chats.deleted_title") : String(c.id));
@@ -241,6 +244,17 @@ onBeforeUnmount(() => clearTimeout(timer));
               <span v-if="c.deleted" class="muted deleted"> ({{ t("chats.deleted", c.id) }})</span>
               <span v-if="!c.member" class="muted not-member"> ({{ t("picker.not_member") }})</span>
             </span>
+          </button>
+          <button
+            type="button"
+            class="pin"
+            :class="{ on: isPinned(c.id) }"
+            :aria-pressed="isPinned(c.id)"
+            :aria-label="pinLabel(c)"
+            :title="pinLabel(c)"
+            @click="togglePin(c.id)"
+          >
+            <AppIcon name="star" />
           </button>
         </li>
       </ul>

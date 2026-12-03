@@ -38,6 +38,7 @@ function picker(modelValue: ChatRow | null = null, exclude: number | null = null
 
 describe("ChatPicker", () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.useFakeTimers();
     chatSearch.mockReset();
     chatSearch.mockResolvedValue(recent);
@@ -74,7 +75,7 @@ describe("ChatPicker", () => {
   it("hides the excluded chat and emits the picked one", async () => {
     const w = picker(null, 1);
     await flushPromises();
-    const buttons = w.findAll("li button");
+    const buttons = w.findAll("li button:not(.pin)");
     expect(buttons).toHaveLength(1);
     await buttons[0]?.trigger("click");
     expect(w.emitted("update:modelValue")).toEqual([[recent.chats[1]]]);
@@ -100,7 +101,7 @@ describe("ChatPicker", () => {
     await flushPromises();
     const input = w.find("input").element;
     expect(document.activeElement).toBe(input);
-    const [first, second] = w.findAll("li button").map((b) => b.element);
+    const [first, second] = w.findAll("li button:not(.pin)").map((b) => b.element);
     // Keys go to whatever has focus, as in the real window.
     const press = (key: string): void => {
       document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -137,7 +138,7 @@ describe("ChatPicker", () => {
     });
     const w = picker();
     await flushPromises();
-    const [mine, stranger] = w.findAll("li button");
+    const [mine, stranger] = w.findAll("li button:not(.pin)");
     expect(mine?.attributes("disabled")).toBeUndefined();
     expect(stranger?.attributes("disabled")).toBeDefined();
     expect(stranger?.text()).toContain("picker.not_member");
@@ -184,7 +185,7 @@ describe("ChatPicker", () => {
     expect(w.find(".picker-heading").text()).toBe("picker.results_all");
     // Every dialog is searched now: the offer is gone.
     expect(w.find(".search-all").exists()).toBe(false);
-    const found = w.find("li button");
+    const found = w.find("li button:not(.pin)");
     expect(found.text()).toContain("Deleted Account");
     expect(found.find(".deleted").text()).toContain("chats.deleted");
     expect(found.attributes("disabled")).toBeUndefined();
@@ -200,7 +201,7 @@ describe("ChatPicker", () => {
     chatSearch.mockResolvedValueOnce({ chats: [deletedPerson, row(2, "Work")], found_by: "search", min_query: 2, every_dialog: true });
     const w = picker(null, null, true);
     await flushPromises();
-    const [gone, work] = w.findAll("li button");
+    const [gone, work] = w.findAll("li button:not(.pin)");
     expect(gone?.attributes("disabled")).toBeDefined();
     expect(work?.attributes("disabled")).toBeUndefined();
     expect(w.text()).toContain("picker.deleted_help");
@@ -217,7 +218,7 @@ describe("ChatPicker", () => {
     });
     const w = picker();
     await flushPromises();
-    expect(w.find("li button .row-text").text()).toContain("chats.deleted_title");
+    expect(w.find("li button:not(.pin) .row-text").text()).toContain("chats.deleted_title");
   });
 
   it("a picked chat shows with Change, which clears it", async () => {
@@ -227,5 +228,21 @@ describe("ChatPicker", () => {
     expect(w.text()).toContain("Work");
     await w.find("button").trigger("click");
     expect(w.emitted("update:modelValue")).toEqual([[null]]);
+  });
+
+  it("pins a chat to the top and keeps the pin", async () => {
+    const { pinned } = await import("../src/pins");
+    pinned.value = [];
+    const w = picker();
+    await flushPromises();
+    const stars = w.findAll("button.pin");
+    expect(stars).toHaveLength(2);
+    await stars[1]!.trigger("click");
+    expect(w.findAll("li").map((li) => li.text())[0]).toContain("Work");
+    expect(w.find("li button.pin").attributes("aria-pressed")).toBe("true");
+    expect(JSON.parse(localStorage.getItem("tgferry.pins") ?? "[]")).toEqual([2]);
+    await w.find("li button.pin").trigger("click");
+    expect(w.findAll("li").map((li) => li.text())[0]).toContain("Family");
+    expect(JSON.parse(localStorage.getItem("tgferry.pins") ?? "[]")).toEqual([]);
   });
 });

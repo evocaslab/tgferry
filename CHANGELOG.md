@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Pinned chats: a star on each row of the chat picker pins the chat to the top of the list (both pickers share the
+  pins, kept in this browser profile) (B-261202-long-chats-type-filter-progress-pins, step 7 in part).
+
 ## [0.2.12] - 2026-12-02
 
 ### Changed

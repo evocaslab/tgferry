@@ -340,6 +340,23 @@ ul.results {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+ul.results li {
+  display: flex;
+}
+ul.results li > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+/* The pin star: a 44 px target at the row's end; filled when pinned. */
+ul.results button.pin {
+  width: 44px;
+  flex: none;
+  justify-content: center;
+  border-left: 1px solid var(--line);
+}
+ul.results button.pin.on .icon {
+  fill: currentColor;
+}
 ul.results li + li {
   border-top: 1px solid var(--line);
 }
