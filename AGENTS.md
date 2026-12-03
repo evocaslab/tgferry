@@ -33,3 +33,11 @@ Best practices live in HQ `practices/` (index: `~/dev/hq/practices/README.md`); 
 - Name and mark: `tgferry`, lower-case, from `brand/brand.yaml` and `docs/brand.md`; never "Telegram" as the app's
   name, never the Telegram logo or paper plane (it is a third-party tool, not affiliated with Telegram).
 - Recipes follow HQ `practices/just-task-runner.md`: `<prefix>-<action>`, a `[group]` and a one-line comment each.
+
+## Tasks live in HQ
+
+This repo keeps no `docs/backlog/B-*.md` files: its tasks live in HQ's backlog (`backlog_repo.source = hub`,
+exported at `49cf1846179a7f73705555440dd06ececff1dc97`). Pick, claim, note, file and close them with the `hq` MCP (`backlog_next`,
+`backlog_file`, `backlog_done`) or `hq backlog`; the `no-backlog-files` hook refuses an item file. The old
+text of an item: `git show 49cf1846179a7f73705555440dd06ececff1dc97:docs/backlog/<id>.md`. Practice:
+[tasks-in-hq](https://github.com/evocaslab/hq/blob/main/practices/tasks-in-hq.md).
