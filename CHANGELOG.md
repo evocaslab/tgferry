@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-03
+
 ### Added
 
 - Pinned chats: a star on each row of the chat picker pins the chat to the top of the list (both pickers share the
