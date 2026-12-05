@@ -31,6 +31,9 @@ pub struct State {
     pub copied: Dedupe,
     /// Items that failed for good.
     pub failed: Vec<Failure>,
+    /// Where a chunked copy of a big chat stopped (see [`crate::chunk`]); older state files have none.
+    #[serde(default)]
+    pub cursor: Option<crate::chunk::Cursor>,
 }
 
 /// Where the state lives.

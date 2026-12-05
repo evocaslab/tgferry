@@ -5,6 +5,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Big chats in the CLI: `copy --page-size N` and `copy --search TEXT` read the source one page of matches at a time
+  (kind, date range and caption text), copy page by page with one page in memory, and keep a cursor in the state file,
+  so a stopped run resumes where it stopped and copies nothing twice (`--restart` ignores the cursor; `--dry-run` counts
+  by pages). The app screen and the real-Telegram server search are still to do
+  (B-261205-tgferry-big-data-search-and-chunks, slice 1).
+
 ## [0.2.13] - 2026-12-03
 
 ### Added

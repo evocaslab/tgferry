@@ -8,6 +8,7 @@
 
 pub mod backoff;
 pub mod chat_ref;
+pub mod chunk;
 pub mod cleanup;
 pub mod config;
 pub mod dedupe;
