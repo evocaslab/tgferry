@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::chat_ref::ChatRef;
+use crate::chunk::{MessagePage, Query, page_after};
 use crate::login::{Login, LoginStep};
 use crate::model::{
     ALBUM_MAX, ChatId, ChatInfo, ChatKind, ContentKind, ContentStats, Message, MessageId, Reach,
@@ -181,6 +182,8 @@ pub struct Calls {
     pub counts: usize,
     /// [`Account::history_page`]: one page of a walk.
     pub pages: usize,
+    /// [`Account::messages_page`]: one page of a search (the chunked copy reads nothing else of the source).
+    pub search_pages: usize,
 }
 
 impl FakeAccount {
@@ -419,6 +422,19 @@ impl Account for FakeAccount {
         self.scripted()?;
         let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         Ok(page_of(history, before, limit))
+    }
+
+    fn messages_page(
+        &mut self,
+        chat: ChatId,
+        query: &Query,
+        after: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<MessagePage> {
+        self.calls.search_pages += 1;
+        self.scripted()?;
+        let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
+        Ok(page_after(history, query, after, limit))
     }
 
     fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {

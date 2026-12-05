@@ -67,6 +67,7 @@ Linux archive of the latest successful `main` run, checks the `.sha256` and unpa
 just q-check                 # the whole gate (fmt, clippy, tests, UI checks)
 just rust-cli list --demo    # the CLI on the fake account
 just rust-cli copy --demo --from 1 --to 5 --kind photo --dry-run
+just rust-cli copy --demo --from 1 --to 5 --page-size 500 --search holiday   # a big chat: pages, a search, a cursor
 just app-window              # the desktop window in demo mode (needs the Tauri system libraries)
 just app-e2e                 # browser checks of the UI on a mocked backend: axe, keyboard, 200 % text (not in q-check;
                              # first: cd app/ui && pnpm exec playwright install chromium; APP_E2E_WEBKIT=1 adds WebKit)

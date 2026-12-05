@@ -395,3 +395,41 @@ fn without_demo_the_build_says_what_to_do() {
         "{text}"
     );
 }
+
+#[test]
+fn paged_copy_searches_by_page_and_a_rerun_copies_nothing_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let s = state.to_str().expect("path");
+    let base = [
+        "copy",
+        "--demo",
+        "--from",
+        "1",
+        "--to",
+        "5",
+        "--state-file",
+        s,
+        "--page-size",
+        "20",
+        "--kind",
+        "photo",
+    ];
+    let mut dry = base.to_vec();
+    dry.push("--dry-run");
+    let (r, out) = run_args(&dry, dir.path());
+    r.expect("dry run");
+    assert!(
+        out.contains("plan: 3 messages") && out.contains("pages of up to 20"),
+        "{out}"
+    );
+    assert!(!state.exists());
+
+    let (r, out) = run_args(&base, dir.path());
+    r.expect("paged copy");
+    assert!(out.contains("finished: 3 done (3 forwarded"), "{out}");
+
+    let (r, out) = run_args(&base, dir.path());
+    r.expect("rerun");
+    assert!(out.contains("finished: 0 done"), "{out}");
+}

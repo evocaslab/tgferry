@@ -1,6 +1,7 @@
 //! What the transfer needs from Telegram, as traits. The real `MTProto` client and the test fakes both implement them.
 
 use crate::chat_ref;
+use crate::chunk::{MessagePage, Query, page_after};
 use crate::model::{ChatId, ChatInfo, ContentFilter, ContentStats, Message, MessageId};
 use crate::overview::{ChatCounts, HistoryPage, Peek};
 
@@ -91,6 +92,20 @@ pub trait Account {
         let mut all = self.messages(chat)?;
         all.retain(|m| filter.allows(m.kind));
         Ok(all)
+    }
+    /// One page of a search: at most `limit` messages of `chat` that `query` picks, oldest first, after the message
+    /// `after` (from the start when `None`). A copy of a big chat reads its pages one by one and never lists the
+    /// whole chat. The default reads the whole history and cuts the page here (slow on a big chat); a client that
+    /// searches on the server overrides it.
+    fn messages_page(
+        &mut self,
+        chat: ChatId,
+        query: &Query,
+        after: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<MessagePage> {
+        let all = self.messages(chat)?;
+        Ok(page_after(&all, query, after, limit))
     }
     /// The newest `limit` messages of one chat, oldest first: a bounded window onto a history, read to see what a
     /// destination already holds (see [`DESTINATION_WINDOW`]). The default takes the tail of [`Account::messages`]; the

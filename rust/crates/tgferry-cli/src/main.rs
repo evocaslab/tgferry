@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tgferry_core::backoff::{Policy, ThreadSleeper};
+use tgferry_core::chunk;
 #[cfg(any(feature = "mtproto", test))]
 use tgferry_core::config::{Credentials, load_credentials, save_credentials};
 use tgferry_core::fake::{DemoLogin, FakeAccount};
@@ -67,48 +68,67 @@ enum Command {
         demo: bool,
     },
     /// Move messages of one chat to another chat of the same account (the source is never changed).
-    Copy {
-        /// Use an in-memory fake account instead of Telegram.
-        #[arg(long)]
-        demo: bool,
-        /// Source chat id.
-        #[arg(long)]
-        from: ChatId,
-        /// Destination chat id.
-        #[arg(long)]
-        to: ChatId,
-        /// Content type to move (repeat the flag); all types when absent. One of: `text`, `photo`, `video`,
-        /// `document`, `voice_note`, `audio`, `sticker_gif`, `link`, `poll_or_location`, `other`.
-        #[arg(long = "kind", value_parser = clap::value_parser!(ContentKind))]
-        kinds: Vec<ContentKind>,
-        /// Send copies without the source label even where forwarding works.
-        #[arg(long)]
-        copy_without_label: bool,
-        /// Only messages sent on or after this day, `YYYY-MM-DD` (UTC). An album counts by its first message.
-        #[arg(long)]
-        since: Option<String>,
-        /// Only messages sent on or before this day, `YYYY-MM-DD` (UTC, to the end of that day).
-        #[arg(long)]
-        until: Option<String>,
-        /// Stop before the album or message that would take the plan over this many messages.
-        #[arg(long)]
-        max_messages: Option<u64>,
-        /// Stop before the album or message that would take the plan over this many bytes.
-        #[arg(long)]
-        max_bytes: Option<u64>,
-        /// Show the plan and stop.
-        #[arg(long)]
-        dry_run: bool,
-        /// With `--dry-run`: after the plan line, one line per unit (first id, kind, bytes; albums list their ids).
-        #[arg(long, requires = "dry_run")]
-        list: bool,
-        /// After the run, write a report (moved, skipped, failed, destination, times) to this `.json` or `.csv` file.
-        #[arg(long, conflicts_with = "dry_run")]
-        report: Option<PathBuf>,
-        /// Resume state file (default: in the data folder).
-        #[arg(long)]
-        state_file: Option<PathBuf>,
-    },
+    Copy(Box<CopyArgs>),
+}
+
+/// The arguments of `copy`.
+#[derive(Debug, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one command-line switch"
+)]
+struct CopyArgs {
+    /// Use an in-memory fake account instead of Telegram.
+    #[arg(long)]
+    demo: bool,
+    /// Source chat id.
+    #[arg(long)]
+    from: ChatId,
+    /// Destination chat id.
+    #[arg(long)]
+    to: ChatId,
+    /// Content type to move (repeat the flag); all types when absent. One of: `text`, `photo`, `video`,
+    /// `document`, `voice_note`, `audio`, `sticker_gif`, `link`, `poll_or_location`, `other`.
+    #[arg(long = "kind", value_parser = clap::value_parser!(ContentKind))]
+    kinds: Vec<ContentKind>,
+    /// Send copies without the source label even where forwarding works.
+    #[arg(long)]
+    copy_without_label: bool,
+    /// Only messages sent on or after this day, `YYYY-MM-DD` (UTC). An album counts by its first message.
+    #[arg(long)]
+    since: Option<String>,
+    /// Only messages sent on or before this day, `YYYY-MM-DD` (UTC, to the end of that day).
+    #[arg(long)]
+    until: Option<String>,
+    /// Stop before the album or message that would take the plan over this many messages.
+    #[arg(long)]
+    max_messages: Option<u64>,
+    /// Stop before the album or message that would take the plan over this many bytes.
+    #[arg(long)]
+    max_bytes: Option<u64>,
+    /// Big chats: read the source this many matches at a time (at least 20) instead of listing it whole, copy
+    /// page by page and keep a cursor in the state file, so a stopped run goes on where it stopped. Needs no
+    /// `--max-messages` or `--max-bytes`. `--search` turns it on with the default of 500.
+    #[arg(long, conflicts_with_all = ["max_messages", "max_bytes"])]
+    page_size: Option<usize>,
+    /// Only messages whose caption or text contains this (case ignored); turns the paged mode on.
+    #[arg(long, conflicts_with_all = ["max_messages", "max_bytes"])]
+    search: Option<String>,
+    /// Paged mode: ignore the saved cursor and read from the oldest message (what is moved is still skipped).
+    #[arg(long)]
+    restart: bool,
+    /// Show the plan and stop.
+    #[arg(long)]
+    dry_run: bool,
+    /// With `--dry-run`: after the plan line, one line per unit (first id, kind, bytes; albums list their ids).
+    #[arg(long, requires = "dry_run")]
+    list: bool,
+    /// After the run, write a report (moved, skipped, failed, destination, times) to this `.json` or `.csv` file.
+    #[arg(long, conflicts_with = "dry_run")]
+    report: Option<PathBuf>,
+    /// Resume state file (default: in the data folder).
+    #[arg(long)]
+    state_file: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -366,6 +386,96 @@ fn print_chats(out: &mut dyn Write, chats: &[ChatInfo]) -> std::io::Result<()> {
     writeln!(out, "total messages: {total}")
 }
 
+/// `copy`: plan and move, or the paged copy of a big chat.
+fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result<(), CliError> {
+    let CopyArgs {
+        demo,
+        from,
+        to,
+        kinds,
+        copy_without_label,
+        since,
+        until,
+        max_messages,
+        max_bytes,
+        page_size,
+        search,
+        restart,
+        dry_run,
+        list,
+        report,
+        state_file,
+    } = args;
+    let report = report_target(report)?;
+    let limits =
+        plan::Limits::from_text(since.as_deref(), until.as_deref(), max_messages, max_bytes)
+            .map_err(|e| CliError::Message(e.to_string()))?;
+    let mut account = open_account(demo, paths)?;
+    let all = call(account.chats())?;
+    if from == to {
+        return Err(msg("source and destination are the same chat"));
+    }
+    let find = |id: ChatId| {
+        all.iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| CliError::Message(format!("unknown chat {id}")))
+    };
+    let (source, destination) = (find(from)?, find(to)?);
+    if source.kind == ChatKind::Secret || destination.kind == ChatKind::Secret {
+        return Err(msg("secret chats cannot be moved"));
+    }
+    let filter = if kinds.is_empty() {
+        ContentFilter::all()
+    } else {
+        ContentFilter::only(kinds)
+    };
+    let path = state_file.unwrap_or_else(|| paths.state_file("default"));
+    let mut store = FileStore::new(path);
+    if page_size.is_some() || search.is_some() {
+        let query = chunk::Query {
+            filter,
+            since: limits.since,
+            until: limits.until,
+            text: search,
+        };
+        let job = chunk::ChunkJob {
+            source,
+            to,
+            query: &query,
+            page_size: page_size.unwrap_or(chunk::DEFAULT_PAGE),
+            copy_without_label,
+            policy: Policy::default(),
+            restart,
+        };
+        return paged(out, &job, &mut *account, &mut store, dry_run);
+    }
+    let messages = call(account.messages_of(from, &filter))?;
+    let known = store.load().map_err(transfer::RunError::from)?.copied;
+    // The newest part of the destination: a file already there (an interrupted earlier run, or put by hand)
+    // is not sent again.
+    let present = call(present::read(&mut *account, to))?;
+    let plan = plan::build_skipping(
+        source,
+        &messages,
+        &filter,
+        &known,
+        copy_without_label,
+        &limits,
+        &present,
+    )
+    .map_err(|e| CliError::Message(e.to_string()))?;
+    print_plan(out, &plan)?;
+    if dry_run {
+        if list {
+            for line in report::list_lines(&plan) {
+                writeln!(out, "{line}")?;
+            }
+        }
+        return Ok(());
+    }
+    execute(out, &plan, to, &mut *account, &mut store, report.as_ref())
+}
+
 fn run(
     cli: Cli,
     paths: &AppPaths,
@@ -403,77 +513,65 @@ fn run(
             }
             Ok(())
         }
-        Command::Copy {
-            demo,
-            from,
-            to,
-            kinds,
-            copy_without_label,
-            since,
-            until,
-            max_messages,
-            max_bytes,
-            dry_run,
-            list,
-            report,
-            state_file,
-        } => {
-            let report = report_target(report)?;
-            let limits = plan::Limits::from_text(
-                since.as_deref(),
-                until.as_deref(),
-                max_messages,
-                max_bytes,
-            )
-            .map_err(|e| CliError::Message(e.to_string()))?;
-            let mut account = open_account(demo, paths)?;
-            let all = call(account.chats())?;
-            if from == to {
-                return Err(msg("source and destination are the same chat"));
-            }
-            let find = |id: ChatId| {
-                all.iter()
-                    .find(|c| c.id == id)
-                    .ok_or_else(|| CliError::Message(format!("unknown chat {id}")))
-            };
-            let (source, destination) = (find(from)?, find(to)?);
-            if source.kind == ChatKind::Secret || destination.kind == ChatKind::Secret {
-                return Err(msg("secret chats cannot be moved"));
-            }
-            let filter = if kinds.is_empty() {
-                ContentFilter::all()
-            } else {
-                ContentFilter::only(kinds)
-            };
-            let messages = call(account.messages_of(from, &filter))?;
-            let path = state_file.unwrap_or_else(|| paths.state_file("default"));
-            let mut store = FileStore::new(path);
-            let known = store.load().map_err(transfer::RunError::from)?.copied;
-            // The newest part of the destination: a file already there (an interrupted earlier run, or put by hand)
-            // is not sent again.
-            let present = call(present::read(&mut *account, to))?;
-            let plan = plan::build_skipping(
-                source,
-                &messages,
-                &filter,
-                &known,
-                copy_without_label,
-                &limits,
-                &present,
-            )
-            .map_err(|e| CliError::Message(e.to_string()))?;
-            print_plan(out, &plan)?;
-            if dry_run {
-                if list {
-                    for line in report::list_lines(&plan) {
-                        writeln!(out, "{line}")?;
-                    }
-                }
-                return Ok(());
-            }
-            execute(out, &plan, to, &mut *account, &mut store, report.as_ref())
-        }
+        Command::Copy(args) => copy_command(*args, paths, out),
     }
+}
+
+/// The paged copy of a big chat (`--page-size`, `--search`): a count by pages with `--dry-run`, else the run.
+fn paged(
+    out: &mut dyn Write,
+    job: &chunk::ChunkJob<'_>,
+    account: &mut dyn Account,
+    store: &mut FileStore,
+    dry_run: bool,
+) -> Result<(), CliError> {
+    let chunk_error = |e: chunk::ChunkError| match e {
+        chunk::ChunkError::Run(e) => CliError::Run(e),
+        other => CliError::Message(other.to_string()),
+    };
+    if dry_run {
+        let found = chunk::survey(job, account, store).map_err(chunk_error)?;
+        writeln!(
+            out,
+            "plan: {} messages ({} albums) ({} bytes) in {} pages of up to {}; skipped: {} duplicates, {} expired, {} at the destination",
+            found.messages,
+            found.albums,
+            found.bytes,
+            found.stats.pages,
+            job.page_size.max(chunk::MIN_PAGE),
+            found.duplicates,
+            found.expired,
+            found.present
+        )?;
+        return Ok(());
+    }
+    let (outcome, progress, stats) = chunk::run(
+        job,
+        account,
+        store,
+        &mut ThreadSleeper,
+        &Control::new(),
+        &mut |_| {},
+    )
+    .map_err(chunk_error)?;
+    let label = match outcome {
+        Outcome::Finished => "finished".to_owned(),
+        Outcome::Interrupted => "stopped".to_owned(),
+        Outcome::FloodWait { seconds } => {
+            format!("paused by Telegram for {seconds} s, run again later")
+        }
+    };
+    writeln!(
+        out,
+        "{label}: {} done ({} forwarded, {} re-uploaded, {} failed) in {} pages, at most {} messages in memory",
+        progress.done,
+        progress.forwarded,
+        progress.reuploaded,
+        progress.failed,
+        stats.pages,
+        stats.max_resident
+    )?;
+    Ok(())
 }
 
 /// The plan line: what moves, by which method, and what was left out.
