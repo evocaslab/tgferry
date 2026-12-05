@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-05
+
 ### Added
 
 - Big chats in the CLI: `copy --page-size N` and `copy --search TEXT` read the source one page of matches at a time
