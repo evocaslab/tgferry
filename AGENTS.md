@@ -34,6 +34,31 @@ Best practices live in HQ `practices/` (index: `~/dev/hq/practices/README.md`); 
   name, never the Telegram logo or paper plane (it is a third-party tool, not affiliated with Telegram).
 - Recipes follow HQ `practices/just-task-runner.md`: `<prefix>-<action>`, a `[group]` and a one-line comment each.
 
+## Dev flow
+
+Repo kind: **bot with data, desktop app** (a Telegram account's session lives on the user's machine; builds are portable
+archives, no server, no deploy). Flow: [HQ dev-flow](https://github.com/evocaslab/hq/blob/main/practices/dev-flow.md),
+tiers: [gate-tiers](https://github.com/evocaslab/hq/blob/main/practices/gate-tiers.md); the model is
+`docs/architecture/dev-flow` (Atlas; `atlas check docs/architecture/dev-flow --repo-root .`).
+
+| Tier | Where | What runs |
+| --- | --- | --- |
+| T0 commit | prek hooks (`.pre-commit-config.yaml`) | whitespace, YAML/TOML, secrets, `needs-current`, `cargo fmt`, clippy, `app-ui-check` |
+| T1 push | `just q-check` | fmt, clippy `-D warnings`, Rust tests, generated types, UI checks (vue-tsc, eslint, vitest) |
+| T2 landing | `hq repos-ship` (local gate) and the `gate` job of `.github/workflows/app.yml` on a pull request | `just q-check` |
+| T3 main | `app.yml` on push to main | `gate`, `bundle-linux` (Linux archive), then `auto-release` |
+| T4 nightly | none yet | heavy checks that are not in `q-check` (`just app-e2e`, Playwright axe and keyboard) are run by hand after a UI change; a nightly job is a follow-up |
+
+- Environments: none (no server, no stage; a rule-4 criterion would need a real Telegram account, which the maintainer
+  tests by hand on the `mtproto` feature). Promotion is a tag: the job `auto-release` (green push to main that changed
+  the app since the last `v*` tag; `scripts/app-release.sh bump`, `just app-release-bump` locally) commits
+  `Release X.Y.Z`, tags `vX.Y.Z` and starts the tag run; the job `release` publishes the Linux and Windows archives
+  with a `.sha256` each. The smoke is the archive build (`bundle-linux`, `just app-bundle-docker`); there is no
+  separate smoke recipe. Rollback: the previous tag's archive.
+- Changelog: every user-visible change adds its entry under `## [Unreleased]` in `CHANGELOG.md` in the same commit
+  (`app-release.sh` turns it into the release section; an empty section falls back to the commit subjects). Internal-only
+  changes are not listed.
+
 ## Tasks live in HQ
 
 This repo keeps no `docs/backlog/B-*.md` files: its tasks live in HQ's backlog (`backlog_repo.source = hub`,

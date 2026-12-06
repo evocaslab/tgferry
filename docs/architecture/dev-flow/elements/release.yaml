@@ -1,0 +1,7 @@
+id: release
+kind: container
+name: "Release: job auto-release bumps the version and tags vX.Y.Z; release job publishes archives"
+parent: tgferry
+tech: "scripts/app-release.sh, GitHub Actions"
+sources:
+  - {kind: file, ref: scripts/app-release.sh}
