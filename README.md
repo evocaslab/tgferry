@@ -133,7 +133,9 @@ technical details live here.
   grouped), skipped counts, failed ids with the reason, the destination chat id and the times; any other extension is
   refused before the run. The report never holds captions, names, phone numbers or secrets.
 - **The same in the window:** step 3 of the Transfer screen has the dates and the "Max messages" and "Max size (MB)"
-  fields (applied when you leave a field; the preview shows how many units the limits left out), "Show list" under the
+  fields (applied when you leave a field; the preview shows how many units the limits left out), the "Big chat" fields
+  "Page size" and "Search text" plus "Start from the oldest message" (the `--page-size`, `--search` and `--restart`
+  flags; not together with the two limits), "Show list" under the
   preview (the `--list` lines, the first 1000 units) and, after a run ends (finished, paused or waiting), "Save report":
   a file name ending in `.json` or `.csv` (default `tgferry-report-<date>.json`), written atomically into the
   `reports` folder of the app's data folder, with its full path shown. The window has no file chooser yet (no Tauri

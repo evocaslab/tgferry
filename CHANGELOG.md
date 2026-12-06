@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Big chats in the window: the Transfer screen has "Page size", "Search text" and "Start from the oldest message"
+  (the same paged copy and resume cursor as the CLI flags; the message and size limits are off while they are set);
+  the guide (en and ua) and README name them (B-261205-tgferry-big-data-search-and-chunks, slice 2).
+
 ## [0.2.15] - 2026-12-06
 
 ### Changed

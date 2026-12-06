@@ -71,6 +71,16 @@ const limits = computed(() => ({
 const hasLimits = computed(
   () => hasRange.value || limits.value.maxMessages.trim() !== "" || limits.value.maxMegabytes.trim() !== "",
 );
+// Big chats: a page size or a search reads the source by pages with a resume cursor (no caps then).
+const pageSize = ref<number | string>("");
+const searchText = ref("");
+const restart = ref(false);
+const paged = computed(() => String(pageSize.value).trim() !== "" || searchText.value.trim() !== "");
+const pagedState = computed(() => ({
+  pageSize: String(pageSize.value),
+  search: searchText.value,
+  restart: restart.value,
+}));
 // The list view of the plan (one line per unit), closed until asked for.
 const showList = ref(false);
 const listing = ref<PlanList | null>(null);
@@ -343,7 +353,7 @@ async function start(): Promise<void> {
   try {
     reportSaved.value = null;
     reportError.value = null;
-    await run(() => transferStart(from.value ?? 0, to.value ?? 0, ticked.value, copyWithoutLabel.value, limits.value));
+    await run(() => transferStart(from.value ?? 0, to.value ?? 0, ticked.value, copyWithoutLabel.value, limits.value, pagedState.value));
   } finally {
     starting.value = false;
   }
@@ -465,7 +475,7 @@ onBeforeUnmount(() => {
             min="1"
             step="1"
             inputmode="numeric"
-            :disabled="running"
+            :disabled="running || paged"
           />
           <label for="max-megabytes">{{ t("transfer.max_megabytes") }}</label>
           <input
@@ -475,8 +485,28 @@ onBeforeUnmount(() => {
             min="0"
             step="any"
             inputmode="decimal"
+            :disabled="running || paged"
+          />
+        </div>
+        <div role="group" aria-labelledby="paged-label" aria-describedby="paged-help">
+          <p id="paged-label" class="muted">{{ t("transfer.paged") }}</p>
+          <p id="paged-help" class="muted">{{ t("transfer.paged.help") }}</p>
+          <label for="page-size">{{ t("transfer.page_size") }}</label>
+          <input
+            id="page-size"
+            v-model.lazy="pageSize"
+            type="number"
+            min="20"
+            step="1"
+            inputmode="numeric"
             :disabled="running"
           />
+          <label for="search-text">{{ t("transfer.search") }}</label>
+          <input id="search-text" v-model="searchText" type="search" :disabled="running" />
+          <label class="check">
+            <input v-model="restart" type="checkbox" :disabled="running || !paged" />
+            {{ t("transfer.restart") }}
+          </label>
         </div>
         <label class="check">
           <input v-model="copyWithoutLabel" type="checkbox" :disabled="running" />

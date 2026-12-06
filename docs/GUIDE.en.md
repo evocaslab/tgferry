@@ -45,9 +45,14 @@ again, and switch off any VPN.
 2. Step 3: tick what to move: text, photos, videos, files and so on. Nothing is ticked at first: tick the types you need, or press "Select all" (or "Clear all"). The choice is
    remembered for next time.
 3. Look at the preview: how many messages will move. Nothing moves yet.
-4. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
+4. A very big chat (tens of thousands of messages): fill in "Page size" and/or "Search text" under "Big chat". The app
+   then reads the chat one page at a time instead of all at once, moves only the messages whose text or caption
+   contains the search text, and remembers where it stopped, so a stopped run goes on from there. "Start from the
+   oldest message" ignores that memory (what is already moved is still skipped). The message and size limits do not
+   work together with these two fields.
+5. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
    moved twice.
-5. "Delete the moved messages from the source chat" is off by default. If you turn it on, the app asks you to confirm
+6. "Delete the moved messages from the source chat" is off by default. If you turn it on, the app asks you to confirm
    the count first. Deleting cannot be undone.
 
 ## Something went wrong {#problems}

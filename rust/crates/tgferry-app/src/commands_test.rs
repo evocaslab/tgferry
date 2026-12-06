@@ -598,6 +598,73 @@ fn a_chat_moves_to_another_chat_of_the_same_account_and_resume_repeats_nothing()
     );
 }
 
+fn start_paged(app: &App, extra: &Value) -> Value {
+    let mut request = json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false});
+    for (key, value) in extra.as_object().expect("object") {
+        request[key] = value.clone();
+    }
+    call(app, "transfer_start", request)
+}
+
+#[test]
+fn a_paged_transfer_searches_by_page_and_a_second_run_copies_nothing_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    // A search nothing matches moves nothing.
+    start_paged(&app, &json!({"search": "no-such-text-anywhere"}));
+    app.wait_idle();
+    let none = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&none, "state"), field(&none, "done")),
+        (json!("finished"), json!(0))
+    );
+
+    // A page size alone reads the chat by pages and moves everything.
+    start_paged(&app, &json!({"page_size": 20}));
+    app.wait_idle();
+    let all = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&all, "state"), field(&all, "done")),
+        (json!("finished"), json!(12))
+    );
+
+    // The same run again copies nothing twice; a restart reads from the oldest message and still copies nothing.
+    for extra in [
+        json!({"page_size": 20}),
+        json!({"page_size": 20, "restart": true}),
+    ] {
+        start_paged(&app, &extra);
+        app.wait_idle();
+        let again = call(&app, "transfer_status", Value::Null);
+        assert_eq!(
+            (
+                field(&again, "state"),
+                field(&again, "forwarded"),
+                field(&again, "reuploaded")
+            ),
+            (json!("finished"), json!(0), json!(0))
+        );
+    }
+}
+
+#[test]
+fn a_page_size_or_a_search_cannot_be_combined_with_a_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    for extra in [
+        json!({"page_size": 20, "max_messages": 3}),
+        json!({"search": "x", "max_bytes": 100}),
+    ] {
+        let mut request = json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false});
+        for (key, value) in extra.as_object().expect("object") {
+            request[key] = value.clone();
+        }
+        assert_eq!(code_of(&app, "transfer_start", request), ErrorCode::Invalid);
+    }
+}
+
 #[test]
 fn only_the_ticked_types_move_and_a_restricted_chat_is_copied() {
     let dir = tempfile::tempdir().expect("tempdir");

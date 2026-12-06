@@ -15,6 +15,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tgferry_core::backoff::{Policy, RetryNotice, RetryReason, Sleeper};
+use tgferry_core::chunk;
 use tgferry_core::cleanup;
 use tgferry_core::config::{self, Credentials};
 use tgferry_core::dedupe::Dedupe;
@@ -1246,7 +1247,13 @@ impl App {
                 "no content type is selected",
             ));
         }
-        limits_of(&request.range)?;
+        let limits = limits_of(&request.range)?;
+        if request.paged() && (limits.max_messages.is_some() || limits.max_bytes.is_some()) {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                "a page size or a search cannot be combined with a message or size limit",
+            ));
+        }
         pair(
             session.account(),
             &self.inner.search,
@@ -1342,7 +1349,12 @@ impl App {
             ActivityPhase::Start,
             "activity.transfer.run",
         ));
-        let status = match self.execute(session.account(), request, op) {
+        let result = if request.paged() {
+            self.execute_paged(session.account(), request, op)
+        } else {
+            self.execute(session.account(), request, op)
+        };
+        let status = match result {
             Ok(s) => s,
             Err(e) => TransferStatus {
                 state: TransferState::Failed,
@@ -1477,6 +1489,88 @@ impl App {
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.report = Some(report);
         }
+        let mut status = from_progress(
+            match outcome {
+                Outcome::Finished => TransferState::Finished,
+                Outcome::Interrupted => TransferState::Paused,
+                Outcome::FloodWait { .. } => TransferState::FloodWait,
+            },
+            &progress,
+            &ctx,
+        );
+        if let Outcome::FloodWait { seconds } = outcome {
+            status.wait_seconds = Some(seconds);
+        }
+        Ok(status)
+    }
+
+    /// The paged run: one page of the source in memory at a time, a cursor in the state file.
+    fn execute_paged(
+        &self,
+        account: &mut dyn Account,
+        request: &TransferRequest,
+        op: u64,
+    ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        let pair = pair(
+            account,
+            &self.inner.search,
+            request.from,
+            request.to,
+            Lookup::Seen,
+        )
+        .map_err(|e| e.to_string())?;
+        let limits = limits_of(&request.range).map_err(|e| e.message)?;
+        let query = chunk::Query {
+            filter: filter_of(&request.kinds),
+            since: limits.since,
+            until: limits.until,
+            text: request.search.clone(),
+        };
+        let job = chunk::ChunkJob {
+            source: &pair.from,
+            to: pair.to.id,
+            query: &query,
+            page_size: request.page_size.map_or(chunk::DEFAULT_PAGE, |n| {
+                usize::try_from(n).unwrap_or(usize::MAX)
+            }),
+            copy_without_label: request.copy_without_label,
+            policy: Policy::default(),
+            restart: request.restart.unwrap_or(false),
+        };
+        let mut store = FileStore::new(
+            self.inner
+                .paths
+                .state_file(&self.state_name(request.from, request.to)),
+        );
+        let ctx = RunContext {
+            skipped: 0,
+            bytes_total: 0,
+            started: Instant::now(),
+        };
+        self.set_status(TransferStatus {
+            state: TransferState::Running,
+            ..idle()
+        });
+        let delay = self.inner.item_delay;
+        let mut failed_seen = 0;
+        let mut copy_told = false;
+        let (outcome, progress, _stats) = chunk::run(
+            &job,
+            account,
+            &mut store,
+            &mut ActivitySleeper { app: self, op },
+            &self.inner.control,
+            &mut |p| {
+                self.note_new_failure(p, &mut failed_seen);
+                if p.forward_restricted && !copy_told {
+                    copy_told = true;
+                    self.note(op, activity::copy_instead());
+                }
+                self.set_status(from_progress(TransferState::Running, p, &ctx));
+                std::thread::sleep(delay);
+            },
+        )
+        .map_err(|e| e.to_string())?;
         let mut status = from_progress(
             match outcome {
                 Outcome::Finished => TransferState::Finished,
