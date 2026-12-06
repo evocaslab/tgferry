@@ -1,0 +1,7 @@
+id: t2
+kind: container
+name: "T2 landing: hq repos-ship runs the local gate; PR check job gate"
+parent: tgferry
+tech: "GitHub Actions"
+sources:
+  - {kind: file, ref: .github/workflows/app.yml}

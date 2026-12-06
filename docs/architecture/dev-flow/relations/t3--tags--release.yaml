@@ -1,0 +1,4 @@
+id: t3--tags--release
+from: t3
+to: release
+label: "green push to main"

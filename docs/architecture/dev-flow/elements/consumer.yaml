@@ -1,0 +1,3 @@
+id: consumer
+kind: external-system
+name: "User (downloads the archive from the GitHub release)"

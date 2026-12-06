@@ -1,0 +1,7 @@
+id: t3
+kind: container
+name: "T3 main train: push to main, gate + Linux archive bundle"
+parent: tgferry
+tech: "GitHub Actions"
+sources:
+  - {kind: file, ref: .github/workflows/app.yml}
