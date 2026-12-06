@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-06
+
 ### Added
 
 - Big chats in the window: the Transfer screen has "Page size", "Search text" and "Start from the oldest message"
