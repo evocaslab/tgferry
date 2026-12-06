@@ -5,6 +5,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-06
+
+### Changed
+
+- chore(deps): bump taiki-e/install-action (#4) (a9b671a)
+- chore(deps): bump the minor-and-patch group in /app/ui with 4 updates (#5) (3c7e4a4)
+- chore(deps): bump taiki-e/install-action to 2.90.8 (pin) (bf71d93)
+
 ## [0.2.14] - 2026-12-05
 
 ### Added
