@@ -39,6 +39,28 @@ describe("transport", () => {
     expect(limitFields({ since: "", until: "", maxMessages: "99999999999" })).toEqual({ max_messages: 4_294_967_295 });
   });
 
+  it("turns the big-chat fields into request fields and drops the caps when they are set", async () => {
+    invoke.mockResolvedValue({});
+    const { pagedFields, transferStart } = await import("../src/api/queries");
+    expect(pagedFields({})).toEqual({});
+    expect(pagedFields({ pageSize: " ", search: "  ", restart: true })).toEqual({});
+    expect(pagedFields({ pageSize: "200.9", search: " sale ", restart: true })).toEqual({
+      page_size: 200,
+      search: "sale",
+      restart: true,
+    });
+    await transferStart(1, 2, ["text"], false, { since: "2024-01-01", until: "", maxMessages: "5" }, { pageSize: "50" });
+    expect(invoke).toHaveBeenLastCalledWith("call", {
+      name: "transfer_start",
+      args: { from: 1, to: 2, kinds: ["text"], copy_without_label: false, since: "2024-01-01", page_size: 50 },
+    });
+    await transferStart(1, 2, ["text"], false, { since: "", until: "", maxMessages: "5" });
+    expect(invoke).toHaveBeenLastCalledWith("call", {
+      name: "transfer_start",
+      args: { from: 1, to: 2, kinds: ["text"], copy_without_label: false, max_messages: 5 },
+    });
+  });
+
   it("sends the list and the report commands with the same limit fields", async () => {
     invoke.mockResolvedValue({});
     const { planList, reportSave } = await import("../src/api/queries");

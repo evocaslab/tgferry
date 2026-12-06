@@ -543,6 +543,27 @@ pub struct TransferRequest {
     #[serde(default, flatten)]
     #[ts(flatten)]
     pub range: RangeRequest,
+    /// Big chats: read the source this many matches at a time (at least 20) and keep a resume cursor. Not with
+    /// `max_messages` or `max_bytes`; `search` alone turns it on with the default page.
+    #[serde(default)]
+    #[ts(optional)]
+    pub page_size: Option<u32>,
+    /// Only messages whose caption or text contains this (case ignored); turns the paged mode on.
+    #[serde(default)]
+    #[ts(optional)]
+    pub search: Option<String>,
+    /// Paged mode: ignore the saved cursor and read from the oldest message.
+    #[serde(default)]
+    #[ts(optional)]
+    pub restart: Option<bool>,
+}
+
+impl TransferRequest {
+    /// Whether the source is read by pages (a page size or a search is set).
+    #[must_use]
+    pub fn paged(&self) -> bool {
+        self.page_size.is_some() || self.search.as_deref().is_some_and(|t| !t.trim().is_empty())
+    }
 }
 
 /// Where the transfer stands.

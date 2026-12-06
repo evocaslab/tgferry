@@ -22,6 +22,19 @@ kinds: Array<ContentType>,
  */
 copy_without_label: boolean,
 /**
+ * Big chats: read the source this many matches at a time (at least 20) and keep a resume cursor. Not with
+ * `max_messages` or `max_bytes`; `search` alone turns it on with the default page.
+ */
+page_size?: number,
+/**
+ * Only messages whose caption or text contains this (case ignored); turns the paged mode on.
+ */
+search?: string,
+/**
+ * Paged mode: ignore the saved cursor and read from the oldest message.
+ */
+restart?: boolean,
+/**
  * First day to move, `YYYY-MM-DD` (UTC).
  */
 since?: string,

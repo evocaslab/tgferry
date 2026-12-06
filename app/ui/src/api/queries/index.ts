@@ -72,6 +72,29 @@ export function limitFields(l: TransferLimits): Pick<PreviewRequest, "since" | "
   };
 }
 const NO_LIMITS: TransferLimits = { since: "", until: "" };
+/** The dates of the limits only (the paged mode takes no caps). */
+const dateFields = (l: TransferLimits): { since?: string; until?: string } => ({
+  ...(l.since ? { since: l.since } : {}),
+  ...(l.until ? { until: l.until } : {}),
+});
+/** The paged-copy fields as the screen gives them (text): the page size, the search text and the restart box. */
+export interface PagedFields {
+  pageSize?: string;
+  search?: string;
+  restart?: boolean;
+}
+const MAX_PAGE = 4_294_967_295;
+/** The request fields of the paged mode; empty fields are absent, a bad page size is dropped. Exported for its test. */
+export function pagedFields(p: PagedFields): { page_size?: number; search?: string; restart?: boolean } {
+  const size = positive(p.pageSize);
+  const search = (p.search ?? "").trim();
+  const on = size !== undefined || search !== "";
+  return {
+    ...(size === undefined ? {} : { page_size: Math.min(Math.floor(size) || 1, MAX_PAGE) }),
+    ...(search === "" ? {} : { search }),
+    ...(on && p.restart ? { restart: true } : {}),
+  };
+}
 /** The destination, once it is picked (the preview then counts the files already there). */
 const toField = (to: number | undefined): { to?: number } => (to === undefined ? {} : { to });
 /**
@@ -117,8 +140,18 @@ export const transferStart = (
   kinds: ContentType[],
   copyWithoutLabel: boolean,
   limits: TransferLimits = NO_LIMITS,
+  paged: PagedFields = {},
 ): Promise<TransferStatus> =>
-  call("transfer_start", { from, to, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits) });
+  call("transfer_start", {
+    from,
+    to,
+    kinds,
+    copy_without_label: copyWithoutLabel,
+    // A page size or a search reads the chat by pages; the backend refuses it together with a cap.
+    ...(pagedFields(paged).page_size === undefined && pagedFields(paged).search === undefined
+      ? limitFields(limits)
+      : { ...dateFields(limits), ...pagedFields(paged) }),
+  });
 export const transferPause = (): Promise<TransferStatus> => call("transfer_pause");
 export const transferResume = (): Promise<TransferStatus> => call("transfer_resume");
 export const transferReset = (): Promise<TransferStatus> => call("transfer_reset");

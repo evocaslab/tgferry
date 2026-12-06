@@ -254,12 +254,14 @@ describe("TransferScreen errors", () => {
     expect(w.text()).toContain("transfer.range.nothing");
     await w.find("form").trigger("submit");
     await flushPromises();
-    expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, {
-      since: "2024-01-01",
-      until: "2024-01-31",
-      maxMessages: "",
-      maxMegabytes: "",
-    });
+    expect(transferStart).toHaveBeenCalledWith(
+      1,
+      3,
+      expect.any(Array),
+      false,
+      { since: "2024-01-01", until: "2024-01-31", maxMessages: "", maxMegabytes: "" },
+      { pageSize: "", search: "", restart: false },
+    );
     w.unmount();
   });
 
@@ -293,7 +295,33 @@ describe("TransferScreen errors", () => {
     expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, limits, 3);
     await w.find("form").trigger("submit");
     await flushPromises();
-    expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, limits);
+    expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, limits, {
+      pageSize: "",
+      search: "",
+      restart: false,
+    });
+    w.unmount();
+  });
+
+  it("the big-chat fields are labelled, reach Start and switch the two caps off", async () => {
+    const w = await mountPicked();
+    expect(w.find('label[for="page-size"]').text()).toBe("transfer.page_size");
+    expect(w.find('label[for="search-text"]').text()).toBe("transfer.search");
+    expect(w.find("#max-messages").attributes("disabled")).toBeUndefined();
+    await w.find("#page-size").setValue("200");
+    await w.find("#page-size").trigger("change");
+    await w.find("#search-text").setValue("sale");
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(w.find("#max-messages").attributes("disabled")).toBeDefined();
+    expect(transferStart).toHaveBeenCalledWith(
+      1,
+      3,
+      expect.any(Array),
+      false,
+      expect.objectContaining({ since: "", until: "" }),
+      { pageSize: "200", search: "sale", restart: false },
+    );
     w.unmount();
   });
 
