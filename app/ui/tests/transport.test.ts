@@ -39,6 +39,19 @@ describe("transport", () => {
     expect(limitFields({ since: "", until: "", maxMessages: "99999999999" })).toEqual({ max_messages: 4_294_967_295 });
   });
 
+  it("turns the paging fields into request fields and leaves empty ones out", async () => {
+    const { pagingFields } = await import("../src/api/queries");
+    expect(pagingFields({ since: "", until: "" })).toEqual({});
+    expect(pagingFields({ since: "", until: "", pageSize: "50", search: " invoice ", restart: true })).toEqual({
+      page_size: 50,
+      search: "invoice",
+      restart: true,
+    });
+    for (const bad of ["", "0", "-1", "many"]) {
+      expect(pagingFields({ since: "", until: "", pageSize: bad, search: " ", restart: false })).toEqual({});
+    }
+  });
+
   it("sends the list and the report commands with the same limit fields", async () => {
     invoke.mockResolvedValue({});
     const { planList, reportSave } = await import("../src/api/queries");

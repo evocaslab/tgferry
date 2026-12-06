@@ -297,6 +297,31 @@ describe("TransferScreen errors", () => {
     w.unmount();
   });
 
+  it("the paging fields are labelled and reach Start only", async () => {
+    const w = await mountPicked();
+    expect(w.find('label[for="page-size"]').text()).toBe("transfer.page_size");
+    expect(w.find('label[for="search-text"]').text()).toBe("transfer.search");
+    expect(w.find("#page-size").attributes("type")).toBe("number");
+    preview.mockClear();
+    await w.find("#page-size").setValue("50");
+    await w.find("#page-size").trigger("change");
+    await w.find("#search-text").setValue("invoice");
+    await w.find("#search-text").trigger("change");
+    await w.find("#restart").setValue(true);
+    await flushPromises();
+    expect(preview).not.toHaveBeenCalled();
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(transferStart).toHaveBeenCalledWith(
+      1,
+      3,
+      expect.any(Array),
+      false,
+      expect.objectContaining({ pageSize: "50", search: "invoice", restart: true }),
+    );
+    w.unmount();
+  });
+
   it("asks the counts again with the destination when it changes, and shows what is already there", async () => {
     const w = await mountPicked();
     preview.mockClear();

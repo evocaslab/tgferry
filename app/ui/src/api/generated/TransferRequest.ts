@@ -22,6 +22,19 @@ kinds: Array<ContentType>,
  */
 copy_without_label: boolean,
 /**
+ * Copy a big chat page by page: matches read and moved per page (at least 20), a cursor saved after each page.
+ * Absent (with no `search`): the whole plan is made first. The count and size limits do not apply to pages.
+ */
+page_size?: number,
+/**
+ * Move only the messages whose caption contains this text (case ignored); copies by pages like `page_size`.
+ */
+search?: string,
+/**
+ * Ignore the saved cursor of a paged copy and start from the oldest message (what is moved stays skipped).
+ */
+restart?: boolean,
+/**
  * First day to move, `YYYY-MM-DD` (UTC).
  */
 since?: string,

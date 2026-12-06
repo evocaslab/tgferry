@@ -15,6 +15,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tgferry_core::backoff::{Policy, RetryNotice, RetryReason, Sleeper};
+use tgferry_core::chunk;
 use tgferry_core::cleanup;
 use tgferry_core::config::{self, Credentials};
 use tgferry_core::dedupe::Dedupe;
@@ -262,6 +263,20 @@ fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> Transf
         wait_seconds: None,
         message: None,
     }
+}
+
+/// The status once a run has ended, from how it ended.
+fn end_status(outcome: Outcome, progress: &Progress, ctx: &RunContext) -> TransferStatus {
+    let state = match outcome {
+        Outcome::Finished => TransferState::Finished,
+        Outcome::Interrupted => TransferState::Paused,
+        Outcome::FloodWait { .. } => TransferState::FloodWait,
+    };
+    let mut status = from_progress(state, progress, ctx);
+    if let Outcome::FloodWait { seconds } = outcome {
+        status.wait_seconds = Some(seconds);
+    }
+    status
 }
 
 fn state_of(step: LoginStep) -> LoginState {
@@ -1397,6 +1412,9 @@ impl App {
             Lookup::Seen,
         )
         .map_err(|e| e.to_string())?;
+        if request.is_paged() {
+            return self.execute_paged(account, request, &pair, op);
+        }
         let (kinds, messages) = read_ticked(account, pair.from.id, request)?;
         // What an interrupted earlier run (or the user) already put in the destination is not sent again.
         let present = present::read(account, pair.to.id).map_err(|e| e.to_string())?;
@@ -1477,19 +1495,80 @@ impl App {
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.report = Some(report);
         }
-        let mut status = from_progress(
-            match outcome {
-                Outcome::Finished => TransferState::Finished,
-                Outcome::Interrupted => TransferState::Paused,
-                Outcome::FloodWait { .. } => TransferState::FloodWait,
-            },
-            &progress,
-            &ctx,
+        Ok(end_status(outcome, &progress, &ctx))
+    }
+
+    /// A copy by pages or by a search of the captions ([`chunk::run`]): the source is read one page at a time, the
+    /// cursor is saved after each page. The plan is never whole, so there are no totals up front and no report.
+    fn execute_paged(
+        &self,
+        account: &mut dyn Account,
+        request: &TransferRequest,
+        pair: &Pair,
+        op: u64,
+    ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        let limits = limits_of(&request.range).map_err(|e| e.message)?;
+        let query = chunk::Query {
+            filter: filter_of(&request.kinds),
+            since: limits.since,
+            until: limits.until,
+            text: request.search.clone(),
+        };
+        let page_size = request.page_size.map_or(chunk::DEFAULT_PAGE, |n| {
+            usize::try_from(n).unwrap_or(usize::MAX)
+        });
+        let job = chunk::ChunkJob {
+            source: &pair.from,
+            to: pair.to.id,
+            query: &query,
+            page_size,
+            copy_without_label: request.copy_without_label,
+            policy: Policy::default(),
+            restart: request.restart.unwrap_or(false),
+        };
+        let ctx = RunContext {
+            skipped: 0,
+            bytes_total: 0,
+            started: Instant::now(),
+        };
+        self.set_status(TransferStatus {
+            state: TransferState::Running,
+            ..idle()
+        });
+        self.note(
+            op,
+            Note::new(
+                ActivityKind::Transfer,
+                ActivityPhase::Progress,
+                "activity.transfer.paged",
+            )
+            .args([u32_of(page_size.max(chunk::MIN_PAGE))]),
         );
-        if let Outcome::FloodWait { seconds } = outcome {
-            status.wait_seconds = Some(seconds);
-        }
-        Ok(status)
+        let mut store = FileStore::new(
+            self.inner
+                .paths
+                .state_file(&self.state_name(request.from, request.to)),
+        );
+        let delay = self.inner.item_delay;
+        let mut failed_seen = 0;
+        let mut copy_told = false;
+        let (outcome, progress, _stats) = chunk::run(
+            &job,
+            account,
+            &mut store,
+            &mut ActivitySleeper { app: self, op },
+            &self.inner.control,
+            &mut |p| {
+                self.note_new_failure(p, &mut failed_seen);
+                if p.forward_restricted && !copy_told {
+                    copy_told = true;
+                    self.note(op, activity::copy_instead());
+                }
+                self.set_status(from_progress(TransferState::Running, p, &ctx));
+                std::thread::sleep(delay);
+            },
+        )?;
+        Ok(end_status(outcome, &progress, &ctx))
     }
 
     /// The messages the last finished transfer moved that are still in the source chat, and the request behind them.

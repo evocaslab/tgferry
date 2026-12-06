@@ -16,6 +16,7 @@ import type {
   PreviewRequest,
   ReportSaved,
   SettingsInfo,
+  TransferRequest,
   TransferStatus,
 } from "../generated";
 import { call } from "../transport";
@@ -52,6 +53,12 @@ export interface TransferLimits {
   until: string;
   maxMessages?: string;
   maxMegabytes?: string;
+  /** Messages per page of a copy by pages (empty: not paged). */
+  pageSize?: string;
+  /** Text to find in captions (empty: no search); a search copies by pages too. */
+  search?: string;
+  /** Ignore the saved place of a paged copy. */
+  restart?: boolean;
 }
 const BYTES_PER_MB = 1024 * 1024;
 const MAX_MESSAGES = 4_294_967_295;
@@ -69,6 +76,16 @@ export function limitFields(l: TransferLimits): Pick<PreviewRequest, "since" | "
     ...(l.until ? { until: l.until } : {}),
     ...(messages === undefined ? {} : { max_messages: Math.min(Math.floor(messages) || 1, MAX_MESSAGES) }),
     ...(megabytes === undefined ? {} : { max_bytes: Math.max(1, Math.round(megabytes * BYTES_PER_MB)) }),
+  };
+}
+/** The paging fields of a transfer start; exported for its test. */
+export function pagingFields(l: TransferLimits): Pick<TransferRequest, "page_size" | "search" | "restart"> {
+  const size = positive(l.pageSize);
+  const search = (l.search ?? "").trim();
+  return {
+    ...(size === undefined ? {} : { page_size: Math.min(Math.floor(size) || 1, MAX_MESSAGES) }),
+    ...(search === "" ? {} : { search }),
+    ...(l.restart === true ? { restart: true } : {}),
   };
 }
 const NO_LIMITS: TransferLimits = { since: "", until: "" };
@@ -118,7 +135,14 @@ export const transferStart = (
   copyWithoutLabel: boolean,
   limits: TransferLimits = NO_LIMITS,
 ): Promise<TransferStatus> =>
-  call("transfer_start", { from, to, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits) });
+  call("transfer_start", {
+    from,
+    to,
+    kinds,
+    copy_without_label: copyWithoutLabel,
+    ...limitFields(limits),
+    ...pagingFields(limits),
+  });
 export const transferPause = (): Promise<TransferStatus> => call("transfer_pause");
 export const transferResume = (): Promise<TransferStatus> => call("transfer_resume");
 export const transferReset = (): Promise<TransferStatus> => call("transfer_reset");

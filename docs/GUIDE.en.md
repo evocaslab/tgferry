@@ -47,6 +47,8 @@ again, and switch off any VPN.
 3. Look at the preview: how many messages will move. Nothing moves yet.
 4. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
    moved twice.
+   For a very big chat, fill in "Page size" (messages per page) or "Search in captions": the app then works
+   page by page and remembers where it stopped; "Start from the beginning" ignores that place.
 5. "Delete the moved messages from the source chat" is off by default. If you turn it on, the app asks you to confirm
    the count first. Deleting cannot be undone.
 

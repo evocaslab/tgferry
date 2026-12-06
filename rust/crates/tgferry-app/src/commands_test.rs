@@ -1101,3 +1101,72 @@ fn the_activity_says_where_the_login_session_goes() {
     let page = call(&app, "activity", json!({"since": 0}));
     assert!(has(&page, "activity.settings.stay_on", "ok"));
 }
+
+/// A fake account whose chat 1 has twelve forwardable messages; the messages 2, 3 and 10 carry the caption `invoice`.
+fn captioned_app(dir: &std::path::Path) -> App {
+    let factory: crate::session::Factory = Box::new(|_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        for m in fake.messages.get_mut(&1).expect("chat 1") {
+            if matches!(m.id, 2 | 3 | 10) {
+                m.caption = Some("Invoice May".to_owned());
+            }
+        }
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO);
+    log_in(&app);
+    app
+}
+
+#[test]
+fn a_search_copies_the_matching_captions_by_pages_and_resumes_without_repeats() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = captioned_app(dir.path());
+    let request = |extra: Value| {
+        let mut r = json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false, "search": "invoice"});
+        r.as_object_mut()
+            .expect("object")
+            .extend(extra.as_object().cloned().expect("object"));
+        r
+    };
+    call(&app, "transfer_start", request(json!({"page_size": 20})));
+    app.wait_idle();
+    let status = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&status, "state"), field(&status, "done")),
+        (json!("finished"), json!(3)),
+        "only the three captions that match move"
+    );
+    // The same request again moves nothing more: the cursor and the state remember the three.
+    call(&app, "transfer_start", request(json!({})));
+    app.wait_idle();
+    let again = call(&app, "transfer_status", Value::Null);
+    assert_eq!(field(&again, "forwarded"), json!(0));
+    // Starting over from the oldest message still skips what is moved.
+    call(&app, "transfer_start", request(json!({"restart": true})));
+    app.wait_idle();
+    let restarted = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&restarted, "state"), field(&restarted, "forwarded")),
+        (json!("finished"), json!(0))
+    );
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.transfer.paged", "progress"));
+}
+
+#[test]
+fn a_page_size_alone_copies_everything_by_pages() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = captioned_app(dir.path());
+    call(
+        &app,
+        "transfer_start",
+        json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false, "page_size": 20}),
+    );
+    app.wait_idle();
+    let status = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&status, "state"), field(&status, "done")),
+        (json!("finished"), json!(12))
+    );
+}

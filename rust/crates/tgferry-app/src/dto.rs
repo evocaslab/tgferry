@@ -543,6 +543,27 @@ pub struct TransferRequest {
     #[serde(default, flatten)]
     #[ts(flatten)]
     pub range: RangeRequest,
+    /// Copy a big chat page by page: matches read and moved per page (at least 20), a cursor saved after each page.
+    /// Absent (with no `search`): the whole plan is made first. The count and size limits do not apply to pages.
+    #[serde(default)]
+    #[ts(optional)]
+    pub page_size: Option<u32>,
+    /// Move only the messages whose caption contains this text (case ignored); copies by pages like `page_size`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub search: Option<String>,
+    /// Ignore the saved cursor of a paged copy and start from the oldest message (what is moved stays skipped).
+    #[serde(default)]
+    #[ts(optional)]
+    pub restart: Option<bool>,
+}
+
+impl TransferRequest {
+    /// The copy runs by pages: a page size or a search text is given.
+    #[must_use]
+    pub fn is_paged(&self) -> bool {
+        self.page_size.is_some() || self.search.as_deref().is_some_and(|t| !t.trim().is_empty())
+    }
 }
 
 /// Where the transfer stands.

@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The Transfer screen has "Page size", "Search in captions" and "Start from the beginning" fields for big chats: the
+  `transfer_start` command takes `page_size`, `search` and `restart` and runs the same paged copy as the CLI
+  (`chunk::run`), page by page with a saved cursor; the guide names them
+  (B-261205-tgferry-chunks-app-screen).
+
 ## [0.2.14] - 2026-12-05
 
 ### Added

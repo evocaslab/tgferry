@@ -62,11 +62,19 @@ const hasRange = computed(() => since.value !== "" || until.value !== "");
 // Optional caps. A number input gives a number (or "" when empty); the query layer turns the text into counts and bytes.
 const maxMessages = ref<number | string>("");
 const maxMegabytes = ref<number | string>("");
+// Optional paging for a big chat: messages per page, a caption search, and "ignore the saved place". They reach the
+// start request only, never the preview, so they are left out of the object while empty.
+const pageSize = ref<number | string>("");
+const search = ref("");
+const restart = ref(false);
 const limits = computed(() => ({
   since: since.value,
   until: until.value,
   maxMessages: String(maxMessages.value),
   maxMegabytes: String(maxMegabytes.value),
+  ...(String(pageSize.value).trim() === "" ? {} : { pageSize: String(pageSize.value) }),
+  ...(search.value.trim() === "" ? {} : { search: search.value }),
+  ...(restart.value ? { restart: true } : {}),
 }));
 const hasLimits = computed(
   () => hasRange.value || limits.value.maxMessages.trim() !== "" || limits.value.maxMegabytes.trim() !== "",
@@ -477,6 +485,26 @@ onBeforeUnmount(() => {
             inputmode="decimal"
             :disabled="running"
           />
+        </div>
+        <div role="group" aria-labelledby="paging-label" aria-describedby="paging-help">
+          <p id="paging-label" class="muted">{{ t("transfer.paging") }}</p>
+          <p id="paging-help" class="muted">{{ t("transfer.paging.help") }}</p>
+          <label for="page-size">{{ t("transfer.page_size") }}</label>
+          <input
+            id="page-size"
+            v-model.lazy="pageSize"
+            type="number"
+            min="20"
+            step="1"
+            inputmode="numeric"
+            :disabled="running"
+          />
+          <label for="search-text">{{ t("transfer.search") }}</label>
+          <input id="search-text" v-model.lazy="search" type="search" autocomplete="off" :disabled="running" />
+          <label class="check">
+            <input id="restart" v-model="restart" type="checkbox" :disabled="running" />
+            {{ t("transfer.restart") }}
+          </label>
         </div>
         <label class="check">
           <input v-model="copyWithoutLabel" type="checkbox" :disabled="running" />
