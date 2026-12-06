@@ -221,13 +221,53 @@ code {
   padding: 0 4px;
   border-radius: 4px;
 }
-/* The small "Copy" button after a value in the guide; a touch target of 32 px, the value stays selectable. */
+/* The "Copy" button of a code block in the guide; a touch target of 32 px, the text stays selectable. */
 .code-copy {
   margin-left: 6px;
   min-height: 32px;
   padding: 0 8px;
   font-size: 0.85em;
   vertical-align: baseline;
+}
+/* The icon after an inline value: small enough to sit in a line of text (WCAG 2.5.8 asks 24 px). */
+.code-copy.icon-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  margin-left: 2px;
+  padding: 0;
+  vertical-align: middle;
+}
+.code-value.nowrap {
+  white-space: nowrap;
+}
+.code-value.nowrap code {
+  overflow-wrap: normal;
+}
+.copy-failed {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+/* An empty date field: WebKit draws today's date in it, which reads as a chosen limit. Hidden until it has focus. */
+input[type="date"].empty:not(:focus)::-webkit-datetime-edit {
+  opacity: 0;
+}
+/* Short fields side by side, each under its label; one column on a phone. */
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.fields > div {
+  min-width: 0;
+  max-width: 100%;
 }
 .guide .code-block {
   display: flex;
