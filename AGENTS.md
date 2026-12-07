@@ -41,6 +41,8 @@ archives, no server, no deploy). Flow: [HQ dev-flow](https://github.com/evocasla
 tiers: [gate-tiers](https://github.com/evocaslab/hq/blob/main/practices/gate-tiers.md); the model is
 `docs/architecture/dev-flow` (Atlas; `atlas check docs/architecture/dev-flow --repo-root .`).
 
+Conformance: dev-flow
+
 | Tier | Where | What runs |
 | --- | --- | --- |
 | T0 commit | prek hooks (`.pre-commit-config.yaml`) | whitespace, YAML/TOML, secrets, `needs-current`, `cargo fmt`, clippy, `app-ui-check` |
