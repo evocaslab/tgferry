@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use tgferry_core::backoff::{self, Policy, RetryNotice, RetryReason, Sleeper};
 use tgferry_core::model::{ChatId, ContentFilter, Message};
+use tgferry_core::overview;
 use tgferry_core::present::{self, Present};
 use tgferry_core::traits::{Account, CallResult};
 
@@ -45,18 +46,42 @@ pub(super) fn flood_end(seconds: u32) -> TransferStatus {
     }
 }
 
-/// The source's messages and what the destination already holds. A wait while reading is sat out like any other.
-pub(super) fn read_both(
-    account: &mut dyn Account,
-    sleeper: &mut ActivitySleeper<'_>,
-    policy: &Policy,
-    (from, kinds): (ChatId, &ContentFilter),
-    to: ChatId,
-) -> CallResult<(Vec<Message>, Present)> {
-    let messages = backoff::retry(policy, sleeper, || account.messages_of(from, kinds))?;
-    // What an interrupted earlier run (or the user) already put in the destination is not sent again.
-    let present = backoff::retry(policy, sleeper, || present::read(account, to))?;
-    Ok((messages, present))
+impl App {
+    /// The source's messages of the ticked kinds and what the destination already holds; `None` when the user stopped
+    /// the reading. The status shows how many messages are read, and a wait is sat out like any other.
+    pub(super) fn read_both(
+        &self,
+        account: &mut dyn Account,
+        op: u64,
+        policy: &Policy,
+        (from, kinds): (ChatId, &ContentFilter),
+        to: ChatId,
+    ) -> CallResult<Option<(Vec<Message>, Present)>> {
+        self.note(
+            op,
+            Note::new(
+                ActivityKind::Transfer,
+                ActivityPhase::Progress,
+                "activity.transfer.reading",
+            ),
+        );
+        let mut sleeper = ActivitySleeper::new(self, op);
+        let read = overview::read_all(account, from, policy, &mut sleeper, &mut |read| {
+            self.set_status(TransferStatus {
+                state: TransferState::Running,
+                reading: Some(u32_of(read)),
+                ..idle()
+            });
+            !self.inner.control.stop_requested()
+        })?;
+        let Some(mut messages) = read else {
+            return Ok(None);
+        };
+        messages.retain(|m| kinds.allows(m.kind));
+        // What an interrupted earlier run (or the user) already put in the destination is not sent again.
+        let present = backoff::retry(policy, &mut sleeper, || present::read(account, to))?;
+        Ok(Some((messages, present)))
+    }
 }
 
 /// The moment a wait of `seconds` that starts now ends, with the margin of the retry rules.

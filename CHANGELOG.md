@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Starting a transfer of a long chat shows how many messages have been read, instead of "0 of 0", and Pause and
+  Cancel work while it reads.
+
 ### Added
 
 - When Telegram asks to wait, the app shows a countdown with the time it ends and continues by itself then (never

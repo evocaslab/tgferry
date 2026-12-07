@@ -164,3 +164,45 @@ fn after_a_restart_a_wait_that_is_over_goes_on_without_a_click() {
     assert_eq!(end.done, end.total);
     assert!(!app.pending_file().exists());
 }
+
+/// A demo account whose source holds several pages, each taking a moment.
+fn long_chat(dir: &std::path::Path) -> App {
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        let source = fake.messages.entry(1).or_default();
+        let one = source.last().expect("a message").clone();
+        for step in 1..=450 {
+            let mut more = one.clone();
+            more.id = one.id + step;
+            more.unique_id = format!("more-{step}");
+            source.push(more);
+        }
+        fake.page_delay = Duration::from_millis(100);
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+#[test]
+fn reading_a_long_chat_shows_a_growing_count_and_can_be_paused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = long_chat(dir.path());
+    let unpaged = TransferRequest {
+        page_size: None,
+        ..request(None)
+    };
+    app.transfer_start(&unpaged).expect("start");
+    let end = Instant::now() + Duration::from_secs(10);
+    while status(&app).reading.is_none_or(|read| read < 100) {
+        assert!(Instant::now() < end, "{:?}", status(&app));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.transfer_pause().expect("pause");
+    app.wait_idle();
+    let paused = status(&app);
+    assert_eq!(paused.state, TransferState::Paused);
+    assert_eq!((paused.done, paused.reading), (0, None));
+}

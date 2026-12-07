@@ -97,6 +97,7 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         eta_seconds: null,
         wait_seconds: null,
         resume_at_ms: null,
+        reading: null,
         message: null,
         ...over,
       });
