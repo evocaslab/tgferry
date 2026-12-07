@@ -1,0 +1,55 @@
+# T4 of the dev flow (AGENTS.md): the checks too heavy for `just q-check`, once a night and on request.
+# `just app-e2e`: Playwright on the mocked backend (axe, keyboard, 200 % text); no Telegram, no secret, no Rust.
+# A separate workflow so a red night blocks no merge and no release. Always a GitHub-hosted runner: the browser needs
+# system packages (`--with-deps` uses sudo), and a public repository gets those minutes free.
+name: nightly
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 01:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: just
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+          package_json_file: app/ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the UI packages
+        run: just app-install
+      - name: Install the browser and its system libraries
+        working-directory: app/ui
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Browser checks (axe, keyboard, 200 % text)
+        run: just app-e2e
+      # Mocked data only. Traces and screenshots of the failed tests.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-results
+          path: app/ui/test-results
+          if-no-files-found: ignore
+          retention-days: 7

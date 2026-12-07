@@ -28,3 +28,6 @@ needs:
      level: required, why: the first build fetches crates and packages; later builds work offline, check: none}
   - {kind: network, hosts: [telegram.org], contexts: [run], level: required, part: telegram,
      why: "the real transfer talks MTProto to Telegram's data centers (the demo mode needs none)", check: none}
+  - {kind: data, name: playwright-chromium, path: "~/.cache/ms-playwright", fetched_by: "pnpm exec playwright install --with-deps chromium (in app/ui)",
+     contexts: [test, ci], part: app-e2e, level: optional, fallback: "app-e2e is not run locally (the nightly workflow runs it)",
+     why: "the browser of just app-e2e; q-check needs none", check: none}
