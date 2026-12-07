@@ -35,7 +35,9 @@ updates:
     cooldown:
       default-days: 7
     # TypeScript majors wait for vue-tsc: vue-tsc 3 breaks on TypeScript 7. Lift this when vue-tsc supports it.
+    # The shared UI kit is a git tag, moved by hand: the bot reads tag order wrong and proposed an older release.
     ignore:
+      - dependency-name: "@evocaslab/ui"
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
     groups:
