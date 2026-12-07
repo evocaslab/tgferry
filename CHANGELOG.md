@@ -18,6 +18,9 @@ versioning: [SemVer](https://semver.org/).
 - Every content type is ticked by default; your own choice is still remembered.
 - A value in the guide has a small copy icon instead of a "Copy" button that broke the line.
 - The date and limit fields sit side by side.
+- A page-by-page copy of a big chat asks Telegram for one page at a time (by type, date and text) instead of reading the
+  whole chat for every page. A text search on a real account goes by words, so a fragment from the middle of a word may
+  be left out. Not yet checked on a real big chat.
 
 ## [0.2.17] - 2026-12-07
 
