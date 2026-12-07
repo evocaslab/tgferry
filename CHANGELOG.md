@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-07
+
+### Changed
+
+- chore(deps): patched cross-spawn 7.1.2 and minimatch 11.0.10 in the UI lock file (5d465f4)
+
 ## [0.2.18] - 2026-12-07
 
 ### Fixed
