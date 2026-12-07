@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-07
+
 ### Fixed
 
 - Step 3 shows the content types again: with nothing ticked the preview failed with "no content type is selected", so
