@@ -6,13 +6,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::backoff::{Policy, Sleeper};
+use crate::backoff::{self, Policy, Sleeper};
 use crate::dedupe::Dedupe;
 use crate::model::{ALBUM_MAX, ChatId, ChatInfo, ContentFilter, Message, MessageId};
 use crate::plan;
 use crate::present::{self, Present};
 use crate::resume::{ResumeStore, StoreError};
-use crate::traits::{Account, CallResult};
+use crate::traits::{Account, CallResult, TransferError};
 use crate::transfer::{self, Control, Job, Outcome, Progress, RunError};
 
 /// The smallest page: two albums, so a page cut inside an album still holds something to move.
@@ -151,7 +151,7 @@ pub enum ChunkError {
     Plan(#[from] plan::PlanError),
     /// Telegram failed while reading a page or the destination.
     #[error(transparent)]
-    Call(#[from] crate::traits::TransferError),
+    Call(#[from] TransferError),
 }
 
 impl From<StoreError> for ChunkError {
@@ -179,15 +179,17 @@ struct Chunk {
 }
 
 /// Read the page after `after` and cut it so no album is split: the trailing messages of an album that may go on in
-/// the next page wait for it.
+/// the next page wait for it. A flood wait or a temporary failure is retried by the job's policy.
 fn read_chunk(
+    job: &ChunkJob<'_>,
     account: &mut dyn Account,
-    chat: ChatId,
-    query: &Query,
+    sleeper: &mut dyn Sleeper,
     after: Option<MessageId>,
     size: usize,
 ) -> CallResult<Chunk> {
-    let page = account.messages_page(chat, query, after, size)?;
+    let page = backoff::retry(&job.policy, sleeper, || {
+        account.messages_page(job.source.id, job.query, after, size)
+    })?;
     let MessagePage { mut messages, next } = page;
     let Some(next) = next else {
         let cursor = messages.last().map(|m| m.id).or(after);
@@ -265,7 +267,14 @@ pub fn run(
         if control.stop_requested() {
             return Ok((Outcome::Interrupted, total, stats));
         }
-        let chunk = read_chunk(account, job.source.id, job.query, after, size)?;
+        let chunk = match read_chunk(job, account, sleeper, after, size) {
+            Ok(chunk) => chunk,
+            // Too long to sit out: the cursor stays, the next run goes on from it.
+            Err(TransferError::FloodWait { seconds }) => {
+                return Ok((Outcome::FloodWait { seconds }, total, stats));
+            }
+            Err(other) => return Err(other.into()),
+        };
         stats.pages += 1;
         stats.max_resident = stats.max_resident.max(chunk.messages.len());
         let plan = plan::build_skipping(
@@ -345,6 +354,7 @@ pub fn survey(
     job: &ChunkJob<'_>,
     account: &mut dyn Account,
     store: &dyn ResumeStore,
+    sleeper: &mut dyn Sleeper,
 ) -> Result<Survey, ChunkError> {
     let size = job.page_size.max(MIN_PAGE);
     let key = job.query.key();
@@ -362,7 +372,7 @@ pub fn survey(
     let mut known = state.copied;
     let mut out = Survey::default();
     loop {
-        let chunk = read_chunk(account, job.source.id, job.query, after, size)?;
+        let chunk = read_chunk(job, account, sleeper, after, size)?;
         out.stats.pages += 1;
         out.stats.max_resident = out.stats.max_resident.max(chunk.messages.len());
         let plan = plan::build_skipping(
