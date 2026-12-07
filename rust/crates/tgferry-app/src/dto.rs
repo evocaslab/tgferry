@@ -556,9 +556,19 @@ pub struct TransferRequest {
     #[serde(default)]
     #[ts(optional)]
     pub restart: Option<bool>,
+    /// Sit out Telegram's waits and go on without a click (on when not given).
+    #[serde(default)]
+    #[ts(optional)]
+    pub auto_continue: Option<bool>,
 }
 
 impl TransferRequest {
+    /// Whether a wait Telegram asks for is sat out and the transfer goes on by itself.
+    #[must_use]
+    pub fn continues(&self) -> bool {
+        self.auto_continue.unwrap_or(true)
+    }
+
     /// Whether the source is read by pages (a page size or a search is set).
     #[must_use]
     pub fn paged(&self) -> bool {
@@ -576,7 +586,9 @@ pub enum TransferState {
     Running,
     /// Stopped on request; resume continues.
     Paused,
-    /// Telegram asked for a long wait; resume later.
+    /// Telegram asked to wait; the transfer goes on by itself at `resume_at_ms`.
+    Waiting,
+    /// Telegram asked to wait and the transfer will not go on by itself: resume it.
     FloodWait,
     /// Every item handled.
     Finished,
@@ -613,8 +625,10 @@ pub struct TransferStatus {
     pub speed_bps: u64,
     /// Estimated seconds left, once the speed is known.
     pub eta_seconds: Option<u32>,
-    /// Seconds Telegram asked to wait (state `flood_wait`).
+    /// Seconds Telegram asked to wait (states `waiting` and `flood_wait`).
     pub wait_seconds: Option<u32>,
+    /// When that wait ends (Unix ms); nothing is asked of Telegram for this transfer before it.
+    pub resume_at_ms: Option<i64>,
     /// English detail of a failure.
     pub message: Option<String>,
 }

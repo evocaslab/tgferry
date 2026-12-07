@@ -140,6 +140,9 @@ pub const COMMANDS: &[Command] = &[
     cmd!("transfer_resume", "void", "TransferStatus", |app, _v| {
         to_json(app.transfer_resume()?)
     }),
+    cmd!("transfer_cancel", "void", "TransferStatus", |app, _v| {
+        to_json(app.transfer_cancel()?)
+    }),
     cmd!("transfer_reset", "void", "TransferStatus", |app, _v| {
         to_json(app.transfer_reset()?)
     }),

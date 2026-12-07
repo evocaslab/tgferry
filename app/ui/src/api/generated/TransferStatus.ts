@@ -58,9 +58,13 @@ speed_bps: number,
  */
 eta_seconds: number | null,
 /**
- * Seconds Telegram asked to wait (state `flood_wait`).
+ * Seconds Telegram asked to wait (states `waiting` and `flood_wait`).
  */
 wait_seconds: number | null,
+/**
+ * When that wait ends (Unix ms); nothing is asked of Telegram for this transfer before it.
+ */
+resume_at_ms: number | null,
 /**
  * English detail of a failure.
  */

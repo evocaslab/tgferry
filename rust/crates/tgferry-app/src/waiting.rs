@@ -1,0 +1,364 @@
+//! Telegram's waits as a normal part of a transfer: a countdown, going on by itself when it ends (never earlier),
+//! pause and cancel during it, and the waiting transfer kept across a restart.
+//!
+//! Two ways to wait. Inside a run the retry loop sleeps here, holding the session, and repeats the same call. When a
+//! run has ended with a wait still ahead (or the app was restarted), a timer holds only the request and starts it
+//! again when the time comes; nothing is asked of Telegram meanwhile.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use tgferry_core::backoff::{self, Policy, RetryNotice, RetryReason, Sleeper};
+use tgferry_core::model::{ChatId, ContentFilter, Message};
+use tgferry_core::present::{self, Present};
+use tgferry_core::traits::{Account, CallResult};
+
+use super::{App, idle, lock, u32_of};
+use crate::activity::{self, Note};
+use crate::dto::{
+    ActivityKind, ActivityPhase, ApiError, ConnectionState, ErrorCode, TransferRequest,
+    TransferState, TransferStatus,
+};
+use crate::pending::{self, Pending};
+
+/// How often a wait looks for a pause or a cancel.
+const TICK: Duration = Duration::from_millis(100);
+/// The longest wait sat out by itself; a longer one is shown and left to the user.
+const LONGEST: Duration = Duration::from_hours(24);
+/// With "continue by itself" off, only waits this short are sat out.
+const SHORT: Duration = Duration::from_mins(1);
+
+/// The retry rules of a transfer.
+pub(super) fn policy_of(request: &TransferRequest) -> Policy {
+    Policy {
+        max_flood_wait: if request.continues() { LONGEST } else { SHORT },
+        ..Policy::default()
+    }
+}
+
+/// The end of a run stopped by a wait before it moved anything.
+pub(super) fn flood_end(seconds: u32) -> TransferStatus {
+    TransferStatus {
+        state: TransferState::FloodWait,
+        wait_seconds: Some(seconds),
+        ..idle()
+    }
+}
+
+/// The source's messages and what the destination already holds. A wait while reading is sat out like any other.
+pub(super) fn read_both(
+    account: &mut dyn Account,
+    sleeper: &mut ActivitySleeper<'_>,
+    policy: &Policy,
+    (from, kinds): (ChatId, &ContentFilter),
+    to: ChatId,
+) -> CallResult<(Vec<Message>, Present)> {
+    let messages = backoff::retry(policy, sleeper, || account.messages_of(from, kinds))?;
+    // What an interrupted earlier run (or the user) already put in the destination is not sent again.
+    let present = backoff::retry(policy, sleeper, || present::read(account, to))?;
+    Ok((messages, present))
+}
+
+/// The moment a wait of `seconds` that starts now ends, with the margin of the retry rules.
+fn ends_at(seconds: u32) -> i64 {
+    let margin = Policy::default().flood_margin.as_secs();
+    let wait = u64::from(seconds).saturating_add(margin);
+    activity::now_ms().saturating_add(i64::try_from(wait.saturating_mul(1000)).unwrap_or(i64::MAX))
+}
+
+fn waiting_note(key: &'static str, seconds: u32) -> Note {
+    Note::new(ActivityKind::Transfer, ActivityPhase::Retry, key).args([seconds])
+}
+
+/// Sleeps like the thread sleeper and tells the activity why it waits.
+pub(super) struct ActivitySleeper<'a> {
+    app: &'a App,
+    op: u64,
+    flood: bool,
+}
+
+impl<'a> ActivitySleeper<'a> {
+    pub(super) const fn new(app: &'a App, op: u64) -> Self {
+        Self {
+            app,
+            op,
+            flood: false,
+        }
+    }
+}
+
+impl Sleeper for ActivitySleeper<'_> {
+    fn sleep(&mut self, duration: Duration) {
+        if !std::mem::take(&mut self.flood) {
+            std::thread::sleep(duration);
+            return;
+        }
+        let started = Instant::now();
+        while started.elapsed() < duration {
+            if self.app.inner.control.stop_requested() {
+                return;
+            }
+            std::thread::sleep(TICK.min(duration.saturating_sub(started.elapsed())));
+        }
+        self.app.wait_over(self.op);
+    }
+
+    fn retrying(&mut self, notice: &RetryNotice) {
+        if let RetryReason::FloodWait { seconds } = notice.reason {
+            self.flood = true;
+            let wait = i64::try_from(notice.wait.as_millis()).unwrap_or(i64::MAX);
+            self.app
+                .wait_began(seconds, activity::now_ms().saturating_add(wait));
+        }
+        self.app.note(self.op, activity::retry_note(notice));
+    }
+
+    fn cancelled(&self) -> bool {
+        self.app.inner.control.stop_requested()
+    }
+}
+
+impl App {
+    fn pending_file(&self) -> PathBuf {
+        let mode = if self.inner.demo { "demo" } else { "real" };
+        self.inner.paths.data.join(format!("waiting-{mode}.json"))
+    }
+
+    /// Keep the waiting transfer of the slot on disk.
+    fn keep(&self, request: Option<&TransferRequest>, status: &TransferStatus, auto: bool) {
+        if let Some(request) = request {
+            let waiting = Pending {
+                request: request.clone(),
+                status: status.clone(),
+                auto,
+            };
+            pending::save(&self.pending_file(), &waiting);
+        }
+    }
+
+    pub(super) fn forget_waiting(&self) {
+        pending::remove(&self.pending_file());
+    }
+
+    /// The running transfer starts to sit out a wait.
+    fn wait_began(&self, seconds: u32, resume_at_ms: i64) {
+        self.set_connection(ConnectionState::Waiting, Some(resume_at_ms));
+        let Ok(mut slot) = self.inner.transfer.lock() else {
+            return;
+        };
+        if !slot.busy {
+            return;
+        }
+        slot.status.state = TransferState::Waiting;
+        slot.status.wait_seconds = Some(seconds);
+        slot.status.resume_at_ms = Some(resume_at_ms);
+        slot.status.eta_seconds = None;
+        slot.status.speed_bps = 0;
+        self.keep(slot.request.as_ref(), &slot.status, true);
+    }
+
+    /// The wait is over: the same call is made again.
+    fn wait_over(&self, op: u64) {
+        self.set_connection(ConnectionState::Connected, None);
+        if let Ok(mut slot) = self.inner.transfer.lock()
+            && slot.busy
+        {
+            slot.status.state = TransferState::Running;
+            slot.status.wait_seconds = None;
+            slot.status.resume_at_ms = None;
+            self.forget_waiting();
+        }
+        self.note(
+            op,
+            Note::new(
+                ActivityKind::Transfer,
+                ActivityPhase::Progress,
+                "activity.wait.over",
+            ),
+        );
+    }
+
+    /// The end of a run: keep, arm or forget its wait, then publish the end state.
+    pub(super) fn settle(&self, op: u64, mut status: TransferStatus) {
+        let stopped = self.inner.control.stop_requested();
+        let Ok(mut slot) = self.inner.transfer.lock() else {
+            return;
+        };
+        slot.busy = false;
+        if std::mem::take(&mut slot.cancel) {
+            slot.status = idle();
+            slot.request = None;
+            slot.report = None;
+            self.forget_waiting();
+            drop(slot);
+            self.set_connection(ConnectionState::Connected, None);
+            self.note(
+                op,
+                Note::new(
+                    ActivityKind::Transfer,
+                    ActivityPhase::Cancel,
+                    "activity.transfer.cancelled",
+                ),
+            );
+            return;
+        }
+        if status.state != TransferState::FloodWait {
+            self.forget_waiting();
+            self.note(op, activity::transfer_end(&status));
+            slot.status = status;
+            return;
+        }
+        let seconds = status.wait_seconds.unwrap_or(0);
+        // A wait cut short by a pause keeps its own end; a new one starts now.
+        let resume_at = slot.status.resume_at_ms.unwrap_or_else(|| ends_at(seconds));
+        status.resume_at_ms = Some(resume_at);
+        let request = slot.request.clone();
+        let auto = !stopped
+            && request.as_ref().is_some_and(TransferRequest::continues)
+            && Duration::from_secs(u64::from(seconds)) <= LONGEST;
+        if stopped {
+            status.state = TransferState::Paused;
+        } else if auto {
+            status.state = TransferState::Waiting;
+        }
+        self.note(op, activity::transfer_end(&status));
+        if auto {
+            self.arm(&mut slot, status);
+        } else {
+            self.keep(request.as_ref(), &status, false);
+            slot.status = status;
+        }
+        drop(slot);
+        self.set_connection(ConnectionState::Waiting, Some(resume_at));
+    }
+
+    /// Start the timer that runs the slot's request again at `status.resume_at_ms`.
+    pub(super) fn arm(&self, slot: &mut super::Slot, mut status: TransferStatus) {
+        let (Some(request), Some(resume_at)) = (slot.request.clone(), status.resume_at_ms) else {
+            slot.status = status;
+            return;
+        };
+        status.state = TransferState::Waiting;
+        slot.status = status;
+        slot.round += 1;
+        let round = slot.round;
+        self.keep(Some(&request), &slot.status, true);
+        let app = self.clone();
+        slot.handle = Some(std::thread::spawn(move || {
+            app.resume_at(round, resume_at, &request);
+        }));
+    }
+
+    /// The timer thread: gives up when a pause, a cancel or a new start came first.
+    fn resume_at(&self, round: u64, resume_at: i64, request: &TransferRequest) {
+        let current = || {
+            self.inner
+                .transfer
+                .lock()
+                .is_ok_and(|slot| slot.round == round)
+        };
+        while activity::now_ms() < resume_at {
+            if !current() {
+                return;
+            }
+            std::thread::sleep(TICK);
+        }
+        if !current() {
+            return;
+        }
+        let op = self.begin(Note::new(
+            ActivityKind::Transfer,
+            ActivityPhase::Progress,
+            "activity.wait.over",
+        ));
+        self.set_connection(ConnectionState::Connected, None);
+        if let Err(e) = self.launch(request) {
+            self.note(op, Note::failed(ActivityKind::Transfer, &e));
+            if let Ok(mut slot) = self.inner.transfer.lock()
+                && slot.round == round
+            {
+                slot.status.state = TransferState::FloodWait;
+                slot.status.message = Some(e.message);
+                self.keep(Some(request), &slot.status, false);
+            }
+        }
+    }
+
+    /// At start: bring back the transfer that was waiting when the app closed.
+    pub(super) fn restore_waiting(&self) {
+        let Some(saved) = pending::load(&self.pending_file()) else {
+            return;
+        };
+        let resume_at = saved.status.resume_at_ms;
+        let seconds = u32_of(saved.status.wait_seconds.unwrap_or(0));
+        let Ok(mut slot) = self.inner.transfer.lock() else {
+            return;
+        };
+        slot.request = Some(saved.request);
+        if saved.auto {
+            self.arm(&mut slot, saved.status);
+            drop(slot);
+            self.set_connection(ConnectionState::Waiting, resume_at);
+            self.begin(waiting_note("activity.wait.restored", seconds));
+        } else {
+            slot.status = saved.status;
+        }
+    }
+
+    /// Continue a transfer that stopped. While Telegram's wait still runs, this arms the timer instead of calling
+    /// early.
+    pub fn transfer_resume(&self) -> Result<TransferStatus, ApiError> {
+        let mut slot = lock(&self.inner.transfer)?;
+        let Some(request) = slot.request.clone() else {
+            return Err(ApiError::new(ErrorCode::Invalid, "nothing to resume"));
+        };
+        let waits = slot
+            .status
+            .resume_at_ms
+            .is_some_and(|at| at > activity::now_ms());
+        if !slot.busy && waits {
+            if slot.status.state != TransferState::Waiting {
+                let status = slot.status.clone();
+                self.arm(&mut slot, status);
+            }
+            return Ok(slot.status.clone());
+        }
+        drop(slot);
+        self.launch(&request)
+    }
+
+    /// Stop: a running transfer after the current item, a waiting one at once. Resume continues it.
+    pub fn transfer_pause(&self) -> Result<TransferStatus, ApiError> {
+        let mut slot = lock(&self.inner.transfer)?;
+        if slot.busy {
+            self.inner.control.request_stop();
+        } else if slot.status.state == TransferState::Waiting {
+            slot.round += 1;
+            slot.status.state = TransferState::Paused;
+            self.keep(slot.request.as_ref(), &slot.status, false);
+        }
+        Ok(slot.status.clone())
+    }
+
+    /// Give the transfer up: nothing goes on by itself. The record of what was moved stays, so a later start of the
+    /// same chats sends nothing twice.
+    pub fn transfer_cancel(&self) -> Result<TransferStatus, ApiError> {
+        let mut slot = lock(&self.inner.transfer)?;
+        if slot.busy {
+            slot.cancel = true;
+            self.inner.control.request_stop();
+        } else {
+            slot.round += 1;
+            slot.status = idle();
+            slot.request = None;
+            slot.report = None;
+            self.forget_waiting();
+            self.set_connection(ConnectionState::Connected, None);
+        }
+        Ok(slot.status.clone())
+    }
+}
+
+#[cfg(test)]
+#[path = "waiting_test.rs"]
+mod tests;

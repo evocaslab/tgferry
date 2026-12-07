@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use tgferry_core::backoff::{Policy, RetryNotice, RetryReason, Sleeper};
 use tgferry_core::chunk;
 use tgferry_core::cleanup;
 use tgferry_core::config::{self, Credentials};
@@ -25,10 +24,10 @@ use tgferry_core::model::{
 };
 use tgferry_core::overview::{self, History};
 use tgferry_core::paths::AppPaths;
-use tgferry_core::plan::{self, Method, PlanError};
+use tgferry_core::plan::{self, CopyPlan, Method, PlanError};
 use tgferry_core::present::{self, Present};
 use tgferry_core::report::{self, Report, ReportFormat};
-use tgferry_core::resume::{FileStore, ResumeStore};
+use tgferry_core::resume::{self, FileStore, ResumeStore};
 use tgferry_core::search::{self, ChatSearch};
 use tgferry_core::traits::{Account, TransferError};
 use tgferry_core::transfer::{self, Control, Job, Outcome, Progress};
@@ -46,6 +45,10 @@ use crate::dto::{
 };
 use crate::histories::Histories;
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
+
+#[path = "waiting.rs"]
+mod waiting;
+use waiting::{ActivitySleeper, flood_end, policy_of, read_both};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
     ApiError::new(
@@ -82,6 +85,12 @@ struct Slot {
     status: TransferStatus,
     request: Option<TransferRequest>,
     handle: Option<JoinHandle<()>>,
+    /// A transfer thread holds the session (running, or sitting out a wait).
+    busy: bool,
+    /// Cancel was asked of the running transfer.
+    cancel: bool,
+    /// Bumped by every start, pause and cancel: a timer of an earlier round does nothing.
+    round: u64,
     /// The report of the last run that ended (finished, paused or waiting); cleared by a start or a reset.
     report: Option<Report>,
 }
@@ -124,28 +133,6 @@ struct Inner {
     activity: Mutex<ActivityLog>,
 }
 
-/// Sleeps the transfer thread and tells the activity why first (a `FLOOD_WAIT` or a temporary failure).
-struct ActivitySleeper<'a> {
-    app: &'a App,
-    op: u64,
-}
-
-impl Sleeper for ActivitySleeper<'_> {
-    fn sleep(&mut self, duration: Duration) {
-        std::thread::sleep(duration);
-    }
-
-    fn retrying(&mut self, notice: &RetryNotice) {
-        if let RetryReason::FloodWait { .. } = notice.reason {
-            let until = activity::now_ms()
-                .saturating_add(i64::try_from(notice.wait.as_millis()).unwrap_or(i64::MAX));
-            self.app
-                .set_connection(ConnectionState::Waiting, Some(until));
-        }
-        self.app.note(self.op, activity::retry_note(notice));
-    }
-}
-
 impl std::fmt::Debug for Inner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Inner")
@@ -176,6 +163,7 @@ fn idle() -> TransferStatus {
         speed_bps: 0,
         eta_seconds: None,
         wait_seconds: None,
+        resume_at_ms: None,
         message: None,
     }
 }
@@ -239,6 +227,26 @@ fn estimate(elapsed: Duration, p: &Progress, bytes_total: u64) -> (u64, Option<u
     }
 }
 
+/// What a report is built from, besides the saved state and the outcome.
+struct Moved<'a> {
+    plan: &'a CopyPlan,
+    to: ChatId,
+    started_at: i64,
+}
+
+/// The status a finished engine run leaves.
+fn end_status(outcome: Outcome, progress: &Progress, ctx: &RunContext) -> TransferStatus {
+    let (state, wait_seconds) = match outcome {
+        Outcome::Finished => (TransferState::Finished, None),
+        Outcome::Interrupted => (TransferState::Paused, None),
+        Outcome::FloodWait { seconds } => (TransferState::FloodWait, Some(seconds)),
+    };
+    TransferStatus {
+        wait_seconds,
+        ..from_progress(state, progress, ctx)
+    }
+}
+
 fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> TransferStatus {
     let elapsed = ctx.started.elapsed();
     let (speed_bps, eta) = estimate(elapsed, p, ctx.bytes_total);
@@ -261,6 +269,7 @@ fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> Transf
             None
         },
         wait_seconds: None,
+        resume_at_ms: None,
         message: None,
     }
 }
@@ -328,20 +337,6 @@ fn limits_of(range: &RangeRequest) -> Result<plan::Limits, ApiError> {
         range.max_bytes,
     )
     .map_err(|e| ApiError::new(ErrorCode::BadDateRange, e.to_string()))
-}
-
-/// The ticked kinds of a request and the source messages of those kinds only: a long chat is not read for kinds that
-/// will not move.
-fn read_ticked(
-    account: &mut dyn Account,
-    from: ChatId,
-    request: &TransferRequest,
-) -> Result<(ContentFilter, Vec<Message>), String> {
-    let kinds = filter_of(&request.kinds);
-    let messages = account
-        .messages_of(from, &kinds)
-        .map_err(|e| e.to_string())?;
-    Ok((kinds, messages))
 }
 
 fn filter_of(kinds: &[ContentType]) -> ContentFilter {
@@ -492,6 +487,9 @@ impl App {
                     status: idle(),
                     request: None,
                     handle: None,
+                    busy: false,
+                    cancel: false,
+                    round: 0,
                     report: None,
                 }),
                 histories: Mutex::new(Histories::default()),
@@ -508,6 +506,7 @@ impl App {
         if !demo {
             app.forget_session_unless_kept();
         }
+        app.restore_waiting();
         app
     }
 
@@ -602,7 +601,7 @@ impl App {
     }
 
     fn running(&self) -> Result<bool, ApiError> {
-        Ok(lock(&self.inner.transfer)?.status.state == TransferState::Running)
+        Ok(lock(&self.inner.transfer)?.busy)
     }
 
     fn remember_login(&self, state: LoginState) {
@@ -1230,6 +1229,16 @@ impl App {
 
     /// Start a transfer; it runs on its own thread, poll [`App::transfer_status`].
     pub fn transfer_start(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {
+        if self.transfer_status()?.state == TransferState::Waiting {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "a transfer waits for Telegram: pause or cancel it first",
+            ));
+        }
+        self.launch(request)
+    }
+
+    fn launch(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {
         let mut guard = lock(&self.inner.session)?;
         if self.running()? {
             return Err(ApiError::new(ErrorCode::Busy, "a transfer is running"));
@@ -1275,27 +1284,16 @@ impl App {
         };
         slot.request = Some(request.clone());
         slot.report = None;
+        slot.busy = true;
+        slot.cancel = false;
+        slot.round += 1;
+        self.forget_waiting();
         let app = self.clone();
         let request = request.clone();
         slot.handle = Some(std::thread::spawn(move || {
             app.run_transfer(taken, &request);
         }));
         Ok(slot.status.clone())
-    }
-
-    /// Continue a paused transfer with the same request (the state file skips what is done).
-    pub fn transfer_resume(&self) -> Result<TransferStatus, ApiError> {
-        let request = lock(&self.inner.transfer)?.request.clone();
-        match request {
-            Some(r) => self.transfer_start(&r),
-            None => Err(ApiError::new(ErrorCode::Invalid, "nothing to resume")),
-        }
-    }
-
-    /// Ask the running transfer to stop after the current item.
-    pub fn transfer_pause(&self) -> Result<TransferStatus, ApiError> {
-        self.inner.control.request_stop();
-        self.transfer_status()
     }
 
     fn state_name(&self, from: ChatId, to: ChatId) -> String {
@@ -1306,7 +1304,7 @@ impl App {
     /// Forget the saved state of the last request so a transfer starts from zero.
     pub fn transfer_reset(&self) -> Result<TransferStatus, ApiError> {
         let mut slot = lock(&self.inner.transfer)?;
-        if slot.status.state == TransferState::Running {
+        if slot.busy {
             return Err(ApiError::new(ErrorCode::Busy, "a transfer is running"));
         }
         if let Some(request) = &slot.request {
@@ -1320,19 +1318,25 @@ impl App {
                 Err(e) => return Err(files(&e)),
             }
         }
+        slot.round += 1;
         slot.status = idle();
         slot.request = None;
         slot.report = None;
+        self.forget_waiting();
         Ok(slot.status.clone())
     }
 
-    /// Wait for the transfer thread (tests).
+    /// Wait for the transfer thread, and for the timer and run that follow it (tests).
     pub fn wait_idle(&self) {
-        let handle = lock(&self.inner.transfer)
-            .ok()
-            .and_then(|mut s| s.handle.take());
-        if handle.is_some_and(|h| h.join().is_err()) {
-            tracing::error!("the transfer thread panicked");
+        let next = || {
+            lock(&self.inner.transfer)
+                .ok()
+                .and_then(|mut s| s.handle.take())
+        };
+        while let Some(handle) = next() {
+            if handle.join().is_err() {
+                tracing::error!("the transfer thread panicked");
+            }
         }
     }
 
@@ -1373,12 +1377,7 @@ impl App {
             kept.forget(request.from);
             kept.forget(request.to);
         }
-        if let (TransferState::FloodWait, Some(seconds)) = (status.state, status.wait_seconds) {
-            let until = activity::now_ms().saturating_add(i64::from(seconds) * 1000);
-            self.set_connection(ConnectionState::Waiting, Some(until));
-        }
-        self.note(op, activity::transfer_end(&status));
-        self.set_status(status);
+        self.settle(op, status);
     }
 
     /// An item that failed since the last progress call becomes an activity event of its own.
@@ -1409,9 +1408,21 @@ impl App {
             Lookup::Seen,
         )
         .map_err(|e| e.to_string())?;
-        let (kinds, messages) = read_ticked(account, pair.from.id, request)?;
-        // What an interrupted earlier run (or the user) already put in the destination is not sent again.
-        let present = present::read(account, pair.to.id).map_err(|e| e.to_string())?;
+        let policy = policy_of(request);
+        let mut sleeper = ActivitySleeper::new(self, op);
+        let kinds = filter_of(&request.kinds);
+        let read = read_both(
+            account,
+            &mut sleeper,
+            &policy,
+            (pair.from.id, &kinds),
+            pair.to.id,
+        );
+        let (messages, present) = match read {
+            Ok(read) => read,
+            Err(TransferError::FloodWait { seconds }) => return Ok(flood_end(seconds)),
+            Err(e) => return Err(e.into()),
+        };
         let plan = plan::build_skipping(
             &pair.from,
             &messages,
@@ -1441,7 +1452,7 @@ impl App {
         let job = Job {
             plan: &plan,
             to: pair.to.id,
-            policy: Policy::default(),
+            policy,
             save_every: 5,
         };
         self.note(
@@ -1461,7 +1472,7 @@ impl App {
             &job,
             account,
             &mut store,
-            &mut ActivitySleeper { app: self, op },
+            &mut ActivitySleeper::new(self, op),
             &self.inner.control,
             &mut |p| {
                 self.note_new_failure(p, &mut failed_seen);
@@ -1473,35 +1484,33 @@ impl App {
                 std::thread::sleep(delay);
             },
         )?;
+        let moved = Moved {
+            plan: &plan,
+            to: pair.to.id,
+            started_at,
+        };
+        self.keep_report(&moved, &store.load()?, outcome);
+        Ok(end_status(outcome, &progress, &ctx))
+    }
+
+    /// Keep the report of the run that just ended, for "save report".
+    fn keep_report(&self, moved: &Moved<'_>, state: &resume::State, outcome: Outcome) {
         let ended = match outcome {
             Outcome::Finished => "finished",
             Outcome::Interrupted => "stopped",
             Outcome::FloodWait { .. } => "paused",
         };
         let report = Report::build(
-            &plan,
-            &store.load()?,
-            pair.to.id,
+            moved.plan,
+            state,
+            moved.to,
             ended,
-            started_at,
+            moved.started_at,
             unix_now(),
         );
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.report = Some(report);
         }
-        let mut status = from_progress(
-            match outcome {
-                Outcome::Finished => TransferState::Finished,
-                Outcome::Interrupted => TransferState::Paused,
-                Outcome::FloodWait { .. } => TransferState::FloodWait,
-            },
-            &progress,
-            &ctx,
-        );
-        if let Outcome::FloodWait { seconds } = outcome {
-            status.wait_seconds = Some(seconds);
-        }
-        Ok(status)
     }
 
     /// The paged run: one page of the source in memory at a time, a cursor in the state file.
@@ -1534,7 +1543,7 @@ impl App {
                 usize::try_from(n).unwrap_or(usize::MAX)
             }),
             copy_without_label: request.copy_without_label,
-            policy: Policy::default(),
+            policy: policy_of(request),
             restart: request.restart.unwrap_or(false),
         };
         let mut store = FileStore::new(
@@ -1558,7 +1567,7 @@ impl App {
             &job,
             account,
             &mut store,
-            &mut ActivitySleeper { app: self, op },
+            &mut ActivitySleeper::new(self, op),
             &self.inner.control,
             &mut |p| {
                 self.note_new_failure(p, &mut failed_seen);

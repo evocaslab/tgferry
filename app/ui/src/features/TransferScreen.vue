@@ -21,6 +21,7 @@ import {
   preview,
   reportSave,
   toApiError,
+  transferCancel,
   transferPause,
   transferReset,
   transferResume,
@@ -97,7 +98,37 @@ const from = computed(() => source.value?.id ?? null);
 const to = computed(() => target.value?.id ?? null);
 const state = computed(() => status.value?.state ?? "idle");
 const ended = computed(() => ["finished", "paused", "flood_wait"].includes(state.value));
-const running = computed(() => state.value === "running");
+// Telegram asked to wait: the transfer is still on (it continues by itself), so the choices stay locked.
+const waiting = computed(() => state.value === "waiting");
+const running = computed(() => state.value === "running" || waiting.value);
+const AUTO_KEY = "tgferry.auto_continue";
+const autoContinue = ref(readAutoContinue());
+function readAutoContinue(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+watch(autoContinue, (on) => {
+  try {
+    localStorage.setItem(AUTO_KEY, on ? "on" : "off");
+  } catch {
+    // Not saved; the choice still works for this run.
+  }
+});
+// The countdown of a wait: the clock of this machine, ticked by the status timer.
+const now = ref(Date.now());
+const waitText = computed(() => {
+  const at = status.value?.resume_at_ms ?? null;
+  if (at === null) return null;
+  const left = Math.ceil((at - now.value) / 1000);
+  if (left <= 0) return waiting.value ? null : t("transfer.wait_ended");
+  const when = new Date(at);
+  const today = when.toDateString() === new Date(now.value).toDateString();
+  const label = today ? when.toLocaleTimeString() : when.toLocaleString();
+  return t(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", clock(left), label);
+});
 const canResume = computed(() => ["paused", "flood_wait", "failed"].includes(state.value));
 const ready = computed(
   () => from.value !== null && to.value !== null && from.value !== to.value && ticked.value.length > 0,
@@ -372,7 +403,15 @@ async function start(): Promise<void> {
   try {
     reportSaved.value = null;
     reportError.value = null;
-    await run(() => transferStart(from.value ?? 0, to.value ?? 0, ticked.value, copyWithoutLabel.value, limits.value, pagedState.value));
+    await run(() => transferStart(
+      from.value ?? 0,
+      to.value ?? 0,
+      ticked.value,
+      copyWithoutLabel.value,
+      limits.value,
+      pagedState.value,
+      autoContinue.value,
+    ));
   } finally {
     starting.value = false;
   }
@@ -417,6 +456,7 @@ watch(to, async (id) => {
 onMounted(() => {
   void poll();
   timer = setInterval(() => {
+    now.value = Date.now();
     if (running.value) void poll();
   }, 500);
 });
@@ -598,6 +638,10 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
+      <label class="check">
+        <input v-model="autoContinue" type="checkbox" :disabled="running" />
+        {{ t("transfer.auto_continue") }}
+      </label>
       <div class="actions">
         <button class="primary with-icon" type="submit" :disabled="running || !ready || canResume" :aria-busy="starting">
           <AppIcon name="play" /> {{ t("transfer.start") }}
@@ -608,15 +652,19 @@ onBeforeUnmount(() => {
         <button type="button" class="with-icon" :disabled="!canResume" @click="run(transferResume)">
           <AppIcon name="play" /> {{ t("transfer.resume") }}
         </button>
+        <button type="button" class="with-icon" :disabled="!running" @click="run(transferCancel)">
+          {{ t("transfer.cancel") }}
+        </button>
         <button type="button" class="with-icon" :disabled="running" @click="run(transferReset)">
           <AppIcon name="reset" /> {{ t("transfer.reset") }}
         </button>
       </div>
     </form>
+    <!-- A timer is not read out every second; the state below says once that it waits. -->
+    <p v-if="waitText" class="card" role="timer">{{ waitText }}</p>
     <div v-if="status" class="card" role="status" :aria-busy="running">
       <p>
         <strong>{{ t(`transfer.state.${status.state}`) }}</strong>
-        <span v-if="status.wait_seconds"> - {{ t("transfer.wait", status.wait_seconds) }}</span>
       </p>
       <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
       <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>

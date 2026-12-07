@@ -1,6 +1,7 @@
 //! The one Telegram session of the app: login plus the account calls behind one trait object, so the app code is the
 //! same for the fake demo account, a scripted fake in tests and the real `MTProto` client (feature `mtproto`).
 
+use tgferry_core::chunk::{MessagePage, Query};
 use tgferry_core::config;
 use tgferry_core::fake::{DemoLogin, FakeAccount};
 use tgferry_core::login::{Login, LoginStep};
@@ -113,6 +114,16 @@ impl Account for DemoSession {
         limit: usize,
     ) -> CallResult<HistoryPage> {
         self.fake().history_page(chat, before, limit)
+    }
+
+    fn messages_page(
+        &mut self,
+        chat: ChatId,
+        query: &Query,
+        after: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<MessagePage> {
+        self.fake().messages_page(chat, query, after, limit)
     }
 
     fn resolve(&mut self, reference: &str) -> CallResult<ChatInfo> {

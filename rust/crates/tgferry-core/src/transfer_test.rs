@@ -165,6 +165,79 @@ fn a_flood_wait_too_long_pauses_with_the_state_saved() {
     assert!(store.saves >= 1);
 }
 
+/// Records how many items each save held.
+#[derive(Default)]
+struct SaveLog {
+    inner: MemoryStore,
+    held: Vec<usize>,
+}
+
+impl ResumeStore for SaveLog {
+    fn load(&self) -> Result<crate::resume::State, StoreError> {
+        self.inner.load()
+    }
+
+    fn save(&mut self, state: &crate::resume::State) -> Result<(), StoreError> {
+        self.held.push(state.done.len());
+        self.inner.save(state)
+    }
+}
+
+/// The user presses pause during the wait.
+struct StoppedInTheWait(bool);
+
+impl Sleeper for StoppedInTheWait {
+    fn sleep(&mut self, _: Duration) {
+        self.0 = true;
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0
+    }
+}
+
+#[test]
+fn a_wait_stopped_by_the_user_saves_first_calls_nothing_more_and_loses_nothing() {
+    let mut a = account();
+    let plan = plan_of(&a, OPEN, &ContentFilter::all());
+    a.flood_after = Some((2, 3600));
+    let mut store = SaveLog::default();
+    let policy = Policy {
+        max_flood_wait: Duration::from_secs(7200),
+        ..Policy::default()
+    };
+    let long = Job {
+        policy,
+        save_every: 100,
+        ..job(&plan)
+    };
+    let (out, p) = run(
+        &long,
+        &mut a,
+        &mut store,
+        &mut StoppedInTheWait(false),
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect("run");
+    assert_eq!((out, p.done), (Outcome::FloodWait { seconds: 3600 }, 2));
+    // The first save is the one before the wait: both moved items were on disk while it ran.
+    assert_eq!(store.held.first(), Some(&2));
+    assert_eq!(a.sent.len(), 2);
+
+    let (out, p) = run(
+        &long,
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect("resume");
+    assert_eq!((out, p.done, p.already), (Outcome::Finished, 3, 2));
+    assert_eq!(a.sent.len(), 3);
+}
+
 #[test]
 fn stop_then_resume_moves_every_item_exactly_once() {
     let mut a = account();

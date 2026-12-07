@@ -54,6 +54,7 @@ export interface CommandMap {
   transfer_start: { args: TransferRequest; returns: TransferStatus };
   transfer_pause: { args: void; returns: TransferStatus };
   transfer_resume: { args: void; returns: TransferStatus };
+  transfer_cancel: { args: void; returns: TransferStatus };
   transfer_reset: { args: void; returns: TransferStatus };
   transfer_status: { args: void; returns: TransferStatus };
   activity: { args: ActivitySince; returns: ActivityPage };
@@ -87,6 +88,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "transfer_start",
   "transfer_pause",
   "transfer_resume",
+  "transfer_cancel",
   "transfer_reset",
   "transfer_status",
   "activity",

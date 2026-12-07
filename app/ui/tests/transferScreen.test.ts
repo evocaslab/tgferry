@@ -64,6 +64,7 @@ const running: TransferStatus = {
   speed_bps: 0,
   eta_seconds: null,
   wait_seconds: null,
+  resume_at_ms: null,
   message: null,
 };
 const busy: ApiError = { code: "busy", message: "another call is in progress" };
@@ -215,7 +216,8 @@ describe("TransferScreen errors", () => {
     expect(w.find('[role="alert"]').exists()).toBe(false);
     // Then a background preview fails (the label option changed): shown, focus stays on the option.
     preview.mockRejectedValue(busy);
-    const label = w.findAll('input[type="checkbox"]').at(-1);
+    // The last checkbox is "continue by itself"; the one before it is the label option.
+    const label = w.findAll('input[type="checkbox"]').at(-2);
     (label?.element as HTMLInputElement | undefined)?.focus();
     await label?.setValue(true);
     await flushPromises();
@@ -260,8 +262,7 @@ describe("TransferScreen errors", () => {
       expect.any(Array),
       false,
       { since: "2024-01-01", until: "2024-01-31", maxMessages: "", maxMegabytes: "" },
-      { pageSize: "", search: "", restart: false },
-    );
+      { pageSize: "", search: "", restart: false }, true);
     w.unmount();
   });
 
@@ -299,7 +300,7 @@ describe("TransferScreen errors", () => {
       pageSize: "",
       search: "",
       restart: false,
-    });
+    }, true);
     w.unmount();
   });
 
@@ -320,8 +321,7 @@ describe("TransferScreen errors", () => {
       expect.any(Array),
       false,
       expect.objectContaining({ since: "", until: "" }),
-      { pageSize: "200", search: "sale", restart: false },
-    );
+      { pageSize: "200", search: "sale", restart: false }, true);
     w.unmount();
   });
 

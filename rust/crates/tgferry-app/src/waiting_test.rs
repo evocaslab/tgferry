@@ -1,0 +1,166 @@
+//! Tests of `waiting.rs`: a fake account asks to wait.
+
+use std::time::{Duration, Instant};
+
+use tgferry_core::fake::FakeAccount;
+use tgferry_core::login::Login;
+use tgferry_core::paths::AppPaths;
+use tgferry_core::traits::TransferError;
+
+use super::*;
+use crate::dto::ContentType;
+use crate::session::{DemoSession, Factory};
+
+/// A logged-in demo account whose first search pages fail with a wait of each of `waits` seconds.
+fn app(dir: &std::path::Path, waits: &'static [u32]) -> App {
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        fake.search_script.extend(
+            waits
+                .iter()
+                .map(|&seconds| TransferError::FloodWait { seconds }),
+        );
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+/// Paged, so the wait comes from the search page and not from an earlier call.
+fn request(auto_continue: Option<bool>) -> TransferRequest {
+    TransferRequest {
+        from: 1,
+        to: 5,
+        kinds: vec![ContentType::Text, ContentType::Photo, ContentType::Video],
+        copy_without_label: false,
+        range: crate::dto::RangeRequest::default(),
+        page_size: Some(20),
+        search: None,
+        restart: None,
+        auto_continue,
+    }
+}
+
+fn status(app: &App) -> TransferStatus {
+    app.transfer_status().expect("status")
+}
+
+fn until(app: &App, state: TransferState) -> TransferStatus {
+    let started = Instant::now();
+    loop {
+        let now = status(app);
+        if now.state == state {
+            return now;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "still {:?}, wanted {state:?}",
+            now.state
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_wait_is_counted_down_and_the_transfer_goes_on_by_itself() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[1]);
+    let began = activity::now_ms();
+    app.transfer_start(&request(None)).expect("start");
+    let waiting = until(&app, TransferState::Waiting);
+    assert_eq!(waiting.wait_seconds, Some(1));
+    // Telegram's second plus the margin: never earlier than asked.
+    assert!(waiting.resume_at_ms.expect("when") >= began + 2000);
+    assert!(app.pending_file().exists());
+    app.wait_idle();
+    let end = status(&app);
+    assert_eq!(end.state, TransferState::Finished);
+    assert!(activity::now_ms() - began >= 2000);
+    assert!(end.total > 0);
+    // Each item once: done, and sent by this run exactly as often.
+    assert_eq!(end.done, end.total);
+    assert_eq!(end.forwarded + end.reuploaded, end.total);
+    assert!(!app.pending_file().exists());
+}
+
+#[test]
+fn a_long_wait_can_be_paused_resumed_and_cancelled_without_calling_early() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[3600]);
+    app.transfer_start(&request(None)).expect("start");
+    let waiting = until(&app, TransferState::Waiting);
+    assert_eq!(
+        app.transfer_start(&request(None)).expect_err("busy").code,
+        ErrorCode::Busy
+    );
+    app.transfer_pause().expect("pause");
+    app.wait_idle();
+    let paused = status(&app);
+    assert_eq!(paused.state, TransferState::Paused);
+    assert_eq!(paused.resume_at_ms, waiting.resume_at_ms);
+    assert!(!pending::load(&app.pending_file()).expect("kept").auto);
+
+    // Resume before the time is up arms the countdown again and moves nothing.
+    let armed = app.transfer_resume().expect("resume");
+    assert_eq!(armed.state, TransferState::Waiting);
+    assert_eq!(armed.resume_at_ms, waiting.resume_at_ms);
+    assert_eq!(armed.done, 0);
+
+    let cancelled = app.transfer_cancel().expect("cancel");
+    assert_eq!(cancelled.state, TransferState::Idle);
+    app.wait_idle();
+    assert!(!app.pending_file().exists());
+}
+
+#[test]
+fn with_continuing_off_a_long_wait_ends_the_run_and_waits_for_the_user() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[3600]);
+    app.transfer_start(&request(Some(false))).expect("start");
+    app.wait_idle();
+    let end = status(&app);
+    assert_eq!(end.state, TransferState::FloodWait);
+    assert!(end.resume_at_ms.expect("when") > activity::now_ms() + 3_500_000);
+    assert!(!pending::load(&app.pending_file()).expect("kept").auto);
+}
+
+#[test]
+fn a_restart_keeps_the_wait_and_its_end() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = app(dir.path(), &[3600]);
+    first.transfer_start(&request(None)).expect("start");
+    let waiting = until(&first, TransferState::Waiting);
+
+    let second = app(dir.path(), &[]);
+    let restored = status(&second);
+    assert_eq!(restored.state, TransferState::Waiting);
+    assert_eq!(restored.resume_at_ms, waiting.resume_at_ms);
+    second.transfer_cancel().expect("cancel");
+    second.wait_idle();
+    first.transfer_cancel().expect("cancel");
+    first.wait_idle();
+}
+
+#[test]
+fn after_a_restart_a_wait_that_is_over_goes_on_without_a_click() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seed = app(dir.path(), &[]);
+    let saved = Pending {
+        request: request(None),
+        status: TransferStatus {
+            resume_at_ms: Some(activity::now_ms() - 1),
+            ..flood_end(30)
+        },
+        auto: true,
+    };
+    pending::save(&seed.pending_file(), &saved);
+
+    let app = app(dir.path(), &[]);
+    app.wait_idle();
+    let end = status(&app);
+    assert_eq!(end.state, TransferState::Finished, "{:?}", end.message);
+    assert_eq!(end.done, end.total);
+    assert!(!app.pending_file().exists());
+}

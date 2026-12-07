@@ -5,10 +5,16 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- When Telegram asks to wait, the app shows a countdown with the time it ends and continues by itself then (never
+  earlier). Pause and Cancel work during the wait, a new checkbox turns the automatic continuing off, and a waiting
+  transfer is still there after the app is closed and opened again (it must be open to continue).
 ## [0.2.20] - 2026-12-07
 
 ### Fixed
 
+- A wait Telegram asked for while the app was still reading the chats no longer stops the transfer as an error.
 - With big text on a narrow window, a chat with a very long title can again be brought fully on screen: the chat list
   scrolls with the page there instead of in its own box.
 
