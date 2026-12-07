@@ -17,6 +17,7 @@ versioning: [SemVer](https://semver.org/).
 - Every content type is ticked by default; your own choice is still remembered.
 - A value in the guide has a small copy icon instead of a "Copy" button that broke the line.
 - The date and limit fields sit side by side.
+
 ## [0.2.17] - 2026-12-07
 
 ### Changed
