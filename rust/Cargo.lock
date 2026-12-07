@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "tgferry-app"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "serde",
  "serde_json",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "tgferry-cli"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "clap",
  "rpassword",
@@ -1756,7 +1756,7 @@ dependencies = [
 
 [[package]]
 name = "tgferry-core"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "directories",
  "grammers-client",

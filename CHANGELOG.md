@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.22] - 2026-12-07
+
 ### Fixed
 
 - Starting a transfer of a long chat shows how many messages have been read, instead of "0 of 0", and Pause and
