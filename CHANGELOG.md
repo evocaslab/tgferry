@@ -9,6 +9,7 @@ versioning: [SemVer](https://semver.org/).
 
 - Starting a transfer of a long chat shows how many messages have been read, instead of "0 of 0", and Pause and
   Cancel work while it reads.
+## [0.2.21] - 2026-12-07
 
 ### Added
 
