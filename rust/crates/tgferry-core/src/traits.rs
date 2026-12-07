@@ -225,7 +225,8 @@ mod tests {
         let chats = account.chats().expect("chats");
         for chat in &chats {
             let counted = account.chat_content(chat.id).expect("content");
-            assert_eq!(counted.total(), chat.content.total(), "chat {}", chat.id);
+            // No chat field in the message: CodeQL reads it as account data written to a log.
+            assert_eq!(counted.total(), chat.content.total());
             for kind in ContentKind::ALL {
                 assert_eq!(counted.get(kind).count, chat.content.get(kind).count);
             }
