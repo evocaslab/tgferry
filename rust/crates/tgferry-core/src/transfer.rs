@@ -6,11 +6,39 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 
-use crate::backoff::{Policy, Sleeper, retry};
+use crate::backoff::{Policy, RetryNotice, RetryReason, Sleeper, retry};
 use crate::model::{ChatId, MessageId};
 use crate::plan::{CopyPlan, Method, PlanEntry};
-use crate::resume::{Failure, ResumeStore, StoreError};
+use crate::resume::{Failure, ResumeStore, State, StoreError};
 use crate::traits::{Account, CallResult, TransferError};
+
+/// Writes the state before a flood wait: the wait may be an hour, and an app closed during it must not forget what
+/// was already moved.
+struct SaveBeforeWait<'a> {
+    inner: &'a mut dyn Sleeper,
+    store: &'a mut dyn ResumeStore,
+    state: &'a State,
+    failed: Option<StoreError>,
+}
+
+impl Sleeper for SaveBeforeWait<'_> {
+    fn sleep(&mut self, duration: std::time::Duration) {
+        self.inner.sleep(duration);
+    }
+
+    fn retrying(&mut self, notice: &RetryNotice) {
+        if matches!(notice.reason, RetryReason::FloodWait { .. })
+            && let Err(e) = self.store.save(self.state)
+        {
+            self.failed = Some(e);
+        }
+        self.inner.retrying(notice);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.inner.cancelled()
+    }
+}
 
 /// A request to stop at the next item (pause). Resuming is running the same plan again: the state skips what is done.
 #[derive(Debug, Default)]
@@ -162,13 +190,22 @@ pub fn run(
             on_progress(&progress);
             continue;
         }
+        let mut saving = SaveBeforeWait {
+            inner: &mut *sleeper,
+            store: &mut *store,
+            state: &state,
+            failed: None,
+        };
         let result = copy_one(
             entry,
             job,
             account,
-            sleeper,
+            &mut saving,
             &mut progress.forward_restricted,
         );
+        if let Some(e) = saving.failed {
+            return Err(e.into());
+        }
         match result {
             Ok(used) => {
                 for m in &entry.items {

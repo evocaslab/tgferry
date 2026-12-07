@@ -59,8 +59,9 @@ again, and switch off any VPN.
 
 - "Wrong code": the code is old or mistyped. Ask for a new one.
 - "Wrong password": check the two-step password and try again.
-- "Wait": Telegram asked the app to slow down. The app waits and goes on. If the wait is long, come back later and
-  press Resume.
+- "Waiting for Telegram": Telegram asked the app to slow down. This is normal. The app shows how long is left and
+  continues by itself, as long as it stays open (after closing it, open it again). You can pause or cancel the wait, or
+  untick "Continue by itself" and press Resume yourself.
 - A chat does not allow forwarding: the app copies the messages instead, which is slower.
 - The app closed in the middle: open it again and press Resume.
 - No chats show in the picker: log in first. A chat you cannot find: type at least 2 letters of its title, or its

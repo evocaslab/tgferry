@@ -35,6 +35,10 @@ search?: string,
  */
 restart?: boolean,
 /**
+ * Sit out Telegram's waits and go on without a click (on when not given).
+ */
+auto_continue?: boolean,
+/**
  * First day to move, `YYYY-MM-DD` (UTC).
  */
 since?: string,

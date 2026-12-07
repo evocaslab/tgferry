@@ -148,6 +148,7 @@ fn status(state: TransferState) -> TransferStatus {
         speed_bps: 0,
         eta_seconds: None,
         wait_seconds: Some(900),
+        resume_at_ms: None,
         message: Some("state file: disk full".into()),
     }
 }

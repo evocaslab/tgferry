@@ -8,6 +8,7 @@ pub mod commands;
 pub mod dto;
 pub mod guide;
 pub mod histories;
+pub mod pending;
 pub mod session;
 pub mod texts;
 

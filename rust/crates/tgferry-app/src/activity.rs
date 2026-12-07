@@ -61,6 +61,12 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.transfer.finished",
     "activity.transfer.paused",
     "activity.transfer.flood_paused",
+    "activity.transfer.waiting",
+    "activity.transfer.cancel_request",
+    "activity.transfer.cancel_asked",
+    "activity.transfer.cancelled",
+    "activity.wait.over",
+    "activity.wait.restored",
     "activity.transfer.pause_request",
     "activity.transfer.pause_asked",
     "activity.transfer.reset",
@@ -279,6 +285,11 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
             "activity.transfer.pause_request",
             Plain("activity.transfer.pause_asked"),
         ),
+        "transfer_cancel" => (
+            K::Transfer,
+            "activity.transfer.cancel_request",
+            Plain("activity.transfer.cancel_asked"),
+        ),
         "transfer_reset" => (
             K::Transfer,
             "activity.transfer.reset",
@@ -349,6 +360,10 @@ pub fn transfer_end(status: &TransferStatus) -> Note {
             detail: status.message.clone(),
             ..Note::new(Transfer, ActivityPhase::Error, "activity.transfer.failed")
         },
+        TransferState::Waiting => {
+            Note::new(Transfer, ActivityPhase::Retry, "activity.transfer.waiting")
+                .args([status.wait_seconds.unwrap_or(0)])
+        }
         TransferState::Paused | TransferState::Idle | TransferState::Running => {
             Note::new(Transfer, ActivityPhase::Cancel, "activity.transfer.paused")
                 .args([status.done, status.total])

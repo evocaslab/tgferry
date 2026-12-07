@@ -148,6 +148,8 @@ pub struct FakeAccount {
     pub messages: BTreeMap<ChatId, Vec<Message>>,
     /// Failures handed out by the next calls (one per call, front first), whatever the call.
     pub script: VecDeque<TransferError>,
+    /// One flood wait of `.1` seconds, handed out by the first call after `.0` sends were accepted.
+    pub flood_after: Option<(usize, u32)>,
     /// Failures handed out by the next [`Account::messages_page`] calls only.
     pub search_script: VecDeque<TransferError>,
     /// Sends the account accepted.
@@ -345,6 +347,12 @@ impl FakeAccount {
     }
 
     fn scripted(&mut self) -> CallResult<()> {
+        if let Some((_, seconds)) = self
+            .flood_after
+            .take_if(|(after, _)| self.sent.len() >= *after)
+        {
+            return Err(TransferError::FloodWait { seconds });
+        }
         self.script.pop_front().map_or(Ok(()), Err)
     }
 }

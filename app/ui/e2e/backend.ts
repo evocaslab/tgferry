@@ -28,6 +28,8 @@ export interface BackendOptions {
   lang?: Lang;
   login?: LoginState;
   theme?: Theme;
+  /** A transfer is sitting out a wait Telegram asked for. */
+  waiting?: boolean;
 }
 
 const fixtures = {
@@ -40,9 +42,9 @@ const fixtures = {
 
 /** Install the mock before the app starts. Call before `page.goto`. */
 export async function installBackend(page: Page, options: BackendOptions = {}): Promise<void> {
-  const { lang = "ua", login = "logged_out" } = options;
+  const { lang = "ua", login = "logged_out", waiting = false } = options;
   await page.addInitScript(
-    ({ data, savedLang, loginState }) => {
+    ({ data, savedLang, loginState, waits }) => {
       try {
         localStorage.setItem("lang", savedLang);
       } catch {
@@ -94,9 +96,13 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         speed_bps: 0,
         eta_seconds: null,
         wait_seconds: null,
+        resume_at_ms: null,
         message: null,
         ...over,
       });
+      // The transfer the status poll answers with: idle, or one waiting 52 minutes until a button changes it.
+      const wait = { state: "waiting", total: 228, done: 10, wait_seconds: 3147, resume_at_ms: Date.now() + 3_148_000 };
+      let transfer = status(waits ? wait : {});
       const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
         about: () => ({
           version: "0.1.0",
@@ -169,10 +175,11 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
           })),
         }),
         transfer_start: () => status({ state: "running", total: 228 }),
-        transfer_pause: () => status({ state: "paused", total: 228, done: 10 }),
+        transfer_pause: () => (transfer = status({ ...(waits ? wait : { total: 228, done: 10 }), state: "paused" })),
         transfer_resume: () => status({ state: "running", total: 228, done: 10 }),
+        transfer_cancel: () => (transfer = status()),
         transfer_reset: () => status(),
-        transfer_status: () => status(),
+        transfer_status: () => transfer,
         // A short history with one wait and one error, so the status bar, the panel and the toast are all checked.
         activity: (a) => {
           const at = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -226,7 +233,7 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
       };
       Object.defineProperty(window, "__TAURI_INTERNALS__", { value: internals });
     },
-    { data: fixtures, savedLang: lang, loginState: login },
+    { data: fixtures, savedLang: lang, loginState: login, waits: waiting },
   );
 }
 

@@ -258,7 +258,15 @@ pub fn run(
             .filter(|c| c.chat == job.source.id && c.query == key)
             .map(|c| c.after)
     };
-    let present: Present = present::read(account, job.to)?;
+    let present: Present =
+        match backoff::retry(&job.policy, sleeper, || present::read(account, job.to)) {
+            Ok(present) => present,
+            Err(TransferError::FloodWait { seconds }) => {
+                let outcome = Outcome::FloodWait { seconds };
+                return Ok((outcome, Progress::default(), ChunkStats::default()));
+            }
+            Err(other) => return Err(other.into()),
+        };
     let mut known: Dedupe = saved.copied;
     let mut total = Progress::default();
     let mut stats = ChunkStats::default();

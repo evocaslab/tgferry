@@ -141,8 +141,11 @@ export const transferStart = (
   copyWithoutLabel: boolean,
   limits: TransferLimits = NO_LIMITS,
   paged: PagedFields = {},
+  autoContinue = true,
 ): Promise<TransferStatus> =>
   call("transfer_start", {
+    // On by default in the app too; sent only when the user turned it off.
+    ...(autoContinue ? {} : { auto_continue: false }),
     from,
     to,
     kinds,
@@ -154,6 +157,8 @@ export const transferStart = (
   });
 export const transferPause = (): Promise<TransferStatus> => call("transfer_pause");
 export const transferResume = (): Promise<TransferStatus> => call("transfer_resume");
+/** Give the running or waiting transfer up; what was moved stays moved. */
+export const transferCancel = (): Promise<TransferStatus> => call("transfer_cancel");
 export const transferReset = (): Promise<TransferStatus> => call("transfer_reset");
 export const transferStatus = (): Promise<TransferStatus> => call("transfer_status");
 /** The activity events after `since` (0 for all kept), with the link state; the status bar polls it. */

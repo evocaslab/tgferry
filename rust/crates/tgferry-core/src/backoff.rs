@@ -38,6 +38,12 @@ pub trait Sleeper {
     fn retrying(&mut self, notice: &RetryNotice) {
         let _ = notice;
     }
+
+    /// The user stopped the run while it was waiting: [`retry`] gives up a flood wait instead of calling again, so a
+    /// wait that was cut short never turns into an early request. Never by default.
+    fn cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// Sleeps the thread.
@@ -130,6 +136,11 @@ pub fn retry<T>(
             wait,
         });
         sleeper.sleep(wait);
+        if let RetryReason::FloodWait { seconds } = reason
+            && sleeper.cancelled()
+        {
+            return Err(TransferError::FloodWait { seconds });
+        }
     }
 }
 
