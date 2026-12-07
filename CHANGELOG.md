@@ -11,6 +11,7 @@ versioning: [SemVer](https://semver.org/).
   the checkboxes never appeared.
 - The guide renders bold, italic and links, and the bullets inside a numbered step no longer restart the numbering.
 - Empty date fields look empty (the Linux window drew today's date in them, though no limit was set).
+- A copy of a big chat waits out Telegram's flood wait while reading a page, instead of ending with an error.
 
 ### Changed
 
