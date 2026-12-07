@@ -42,7 +42,7 @@ again, and switch off any VPN.
 1. Open the Transfer screen. Step 1: pick the chat to move FROM. Your recent chats show at once; to find another one,
    type a part of its title, an @username, a t.me link or an id, and wait a moment. Step 2: pick the chat to move TO
    (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. The star at the end of a row pins that chat to the top of both lists.
-2. Step 3: tick what to move: text, photos, videos, files and so on. Nothing is ticked at first: tick the types you need, or press "Select all" (or "Clear all"). The choice is
+2. Step 3: tick what to move: text, photos, videos, files and so on. Every type is ticked at first: untick what you do not need, or press "Clear all" (or "Select all"). The choice is
    remembered for next time.
 3. Look at the preview: how many messages will move. Nothing moves yet.
 4. A very big chat (tens of thousands of messages): fill in "Page size" and/or "Search text" under "Big chat". The app
