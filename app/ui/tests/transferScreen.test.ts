@@ -512,7 +512,7 @@ describe("TransferScreen errors", () => {
       w.find('[role="group"] input[type="checkbox"]').element as HTMLInputElement | undefined;
     const box = photo();
     box?.focus();
-    await w.find('[role="group"] input[type="checkbox"]').setValue(true);
+    await w.find('[role="group"] input[type="checkbox"]').setValue(false);
     await flushPromises();
     // The refresh is out: the same checkbox stays mounted and focused, the group says it is busy.
     expect(photo()).toBe(box);
@@ -525,7 +525,7 @@ describe("TransferScreen errors", () => {
     w.unmount();
   });
 
-  it("starts with no type ticked; Select all and Clear all change the set and Start follows", async () => {
+  it("starts with every type ticked; Clear all and Select all change the set and Start follows", async () => {
     localStorage.clear();
     transferStatus.mockResolvedValue({ ...running, state: "idle" });
     preview.mockResolvedValue(counts);
@@ -540,7 +540,12 @@ describe("TransferScreen errors", () => {
     const start = (): HTMLButtonElement => w.find('button[type="submit"]').element as HTMLButtonElement;
     const button = (key: string): ReturnType<typeof w.find> =>
       w.findAll("button").find((b) => b.text() === key) ?? w.find("#none");
-    expect(boxes().some((b) => b.checked)).toBe(false);
+    expect(boxes().slice(0, 2).every((b) => b.checked)).toBe(true);
+    expect(start().disabled).toBe(false);
+    expect(w.find("#since").classes()).toContain("empty");
+    expect((w.find("#since").element as HTMLInputElement).value).toBe("");
+    await button("transfer.kinds_none").trigger("click");
+    await flushPromises();
     expect(start().disabled).toBe(true);
     expect(w.text()).toContain("transfer.kinds_pick");
     await button("transfer.kinds_all").trigger("click");
@@ -588,7 +593,7 @@ describe("TransferScreen errors", () => {
     expect(w.text()).toContain("transfer.selected");
     const box = group().find('input[type="checkbox"]');
     (box.element as HTMLInputElement).focus();
-    await box.setValue(true);
+    await box.setValue(false);
     await flushPromises();
     // The refresh failed: the error shows, the counts and "N selected" of before are gone, the checkbox stays.
     expect(w.find('[role="alert"]').text()).toContain("error.busy");
@@ -597,7 +602,7 @@ describe("TransferScreen errors", () => {
     expect(w.text()).not.toContain("transfer.selected");
     expect(document.activeElement).toBe(box.element);
     // The next answer brings them back.
-    await box.setValue(false);
+    await box.setValue(true);
     await flushPromises();
     expect(group().text()).toContain("content.photo: 2");
     expect(w.text()).toContain("transfer.selected");

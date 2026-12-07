@@ -278,7 +278,8 @@ export const SCREENS: Screen[] = [
     open: async (page) => {
       await tab(page, "transfer");
       await page.locator("#from-results button").first().click();
-      await page.locator("#to-results button").nth(1).click();
+      // The second chat's row button; each row also holds a pin button.
+      await page.locator("#to-results li > button:first-child").nth(1).click();
       await page.locator("fieldset.step input[type=checkbox]").first().waitFor();
       await settle(page);
     },

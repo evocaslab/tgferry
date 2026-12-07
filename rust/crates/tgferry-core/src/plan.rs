@@ -268,6 +268,19 @@ pub fn build_limited(
     )
 }
 
+/// A plan that moves nothing.
+const fn empty_plan(mode: Method) -> CopyPlan {
+    CopyPlan {
+        mode,
+        entries: Vec::new(),
+        skipped_duplicates: 0,
+        skipped_expired: 0,
+        bytes: 0,
+        skipped_by_limit: 0,
+        skipped_present: 0,
+    }
+}
+
 /// [`build_limited`] that also leaves out what `present` says the destination already holds (a window of its recent
 /// history, see [`crate::present`]): a file with the same unique id, or the same size and file name, and an album only
 /// when every one of its members is there (a partly present album is moved whole). The count goes to
@@ -290,17 +303,8 @@ pub fn build_skipping(
     if filter.is_empty() {
         return Err(PlanError::NoKinds);
     }
-    let mode = mode_for(chat, copy_without_label);
     let mut seen = known.clone();
-    let mut plan = CopyPlan {
-        mode,
-        entries: Vec::new(),
-        skipped_duplicates: 0,
-        skipped_expired: 0,
-        bytes: 0,
-        skipped_by_limit: 0,
-        skipped_present: 0,
-    };
+    let mut plan = empty_plan(mode_for(chat, copy_without_label));
     let mut items: Vec<&Message> = messages.iter().filter(|m| filter.allows(m.kind)).collect();
     items.sort_by_key(|m| m.id);
     // An album is present only when all its members are; one that is not is moved whole.
@@ -345,7 +349,7 @@ pub fn build_skipping(
     for (at, unit) in units.into_iter().enumerate() {
         let entry = PlanEntry {
             items: unit,
-            method: mode,
+            method: plan.mode,
         };
         let (count, bytes) = (count_of(entry.items.len()), entry.bytes());
         let over = limits
@@ -396,7 +400,7 @@ pub struct Preview {
 /// The preview of moving `messages` of `chat`; reads nothing from Telegram.
 ///
 /// # Errors
-/// A secret chat, or a filter with no kind.
+/// A secret chat.
 pub fn preview(
     chat: &ChatInfo,
     messages: &[Message],
@@ -417,7 +421,7 @@ pub fn preview(
 /// [`preview`] with `limits`: the counts are those of the limited plan; `kinds` still counts the whole chat.
 ///
 /// # Errors
-/// A secret chat, or a filter with no kind.
+/// A secret chat.
 pub fn preview_limited(
     chat: &ChatInfo,
     messages: &[Message],
@@ -439,8 +443,11 @@ pub fn preview_limited(
 
 /// [`preview_limited`] that also leaves out what the destination already holds ([`build_skipping`]).
 ///
+/// A filter with no kind is not refused here: the counts per kind are what the user ticks from, and the selection is
+/// then empty. Only a plan to run ([`build_skipping`]) needs a kind.
+///
 /// # Errors
-/// A secret chat, or a filter with no kind.
+/// A secret chat.
 pub fn preview_skipping(
     chat: &ChatInfo,
     messages: &[Message],
@@ -450,15 +457,19 @@ pub fn preview_skipping(
     limits: &Limits,
     present: &Present,
 ) -> Result<Preview, PlanError> {
-    let plan = build_skipping(
-        chat,
-        messages,
-        filter,
-        known,
-        copy_without_label,
-        limits,
-        present,
-    )?;
+    let plan = if filter.is_empty() && chat.kind != ChatKind::Secret {
+        empty_plan(mode_for(chat, copy_without_label))
+    } else {
+        build_skipping(
+            chat,
+            messages,
+            filter,
+            known,
+            copy_without_label,
+            limits,
+            present,
+        )?
+    };
     let mut kinds = ContentStats::default();
     for m in messages {
         kinds.add(m.kind, m.size);
@@ -612,6 +623,20 @@ mod tests {
             ),
             Err(PlanError::NoKinds)
         );
+    }
+
+    #[test]
+    fn a_preview_with_no_kind_still_counts_the_chat_so_the_user_can_tick() {
+        let p = preview(
+            &chat(1, ChatKind::Private, false),
+            &[photo(1, "a"), photo(2, "b")],
+            &ContentFilter::only([]),
+            &Dedupe::new(),
+            false,
+        )
+        .expect("counts");
+        assert_eq!(p.kinds.get(ContentKind::Photo).count, 2);
+        assert_eq!((p.selected, p.selected_bytes, p.albums), (0, 0, 0));
     }
 
     #[test]

@@ -209,7 +209,10 @@ fn the_preview_shows_counts_the_selection_and_the_mode() {
             json!({"from": from, "kinds": kinds, "copy_without_label": false}),
         )
     };
-    assert_eq!(bad(1, &[]), ErrorCode::NoKinds);
+    // Nothing ticked still answers the counts per type (the screen ticks from them); Start is what refuses it.
+    let none = preview(&app, 1, &[], false);
+    assert_eq!(field(&none, "selected"), json!(0));
+    assert_ne!(field(&none, "kinds"), json!([]));
     assert_eq!(bad(4, &["photo"]), ErrorCode::SecretChat);
     assert_eq!(bad(77, &["photo"]), ErrorCode::UnknownChat);
     assert_eq!(p["complete"], true);

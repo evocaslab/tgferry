@@ -36,16 +36,22 @@ async function showTarget(): Promise<void> {
 // The copy buttons next to every `code` value (the app title, short name and so on that the Telegram form asks for):
 // one click handler for the whole article; the button shows "Copied" for a moment and a live region says it.
 const status = ref("");
+// A failed copy is also shown: an icon button has no room to say so.
+const failed = ref(false);
 
 async function onClick(event: MouseEvent): Promise<void> {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-copy]");
   if (!button) return;
-  const label = button.textContent;
+  const label = button.innerHTML;
+  const icon = button.classList.contains("icon-copy");
   const ok = await copyText(button.dataset.copy ?? "");
-  button.textContent = ok ? t("common.copied") : t("copy.failed");
-  status.value = ok && button.dataset.placeholders ? `${button.textContent}. ${t("copy.placeholders")}` : button.textContent;
+  const said = ok ? t("common.copied") : t("copy.failed");
+  const mark = ok ? "✓" : "✗";
+  button.textContent = icon ? mark : said;
+  failed.value = !ok;
+  status.value = ok && button.dataset.placeholders ? `${said}. ${t("copy.placeholders")}` : said;
   setTimeout(() => {
-    button.textContent = label;
+    button.innerHTML = label;
     status.value = "";
   }, COPIED_MS);
 }
@@ -60,6 +66,6 @@ watch(lang, load);
     <ErrorBox v-else-if="error" :error="error" />
     <!-- eslint-disable-next-line vue/no-v-html, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the renderer escapes the markdown first; the click is delegated to the real copy buttons inside, so Enter and Space reach it (pinned by e2e/keyboard.spec.ts); bulwark:ignore vue-v-html the renderer escapes the markdown first -->
     <article v-else class="guide" @click="onClick" v-html="html"></article>
-    <span class="sr-only" role="status" aria-live="polite">{{ status }}</span>
+    <span :class="failed && status ? 'copy-failed' : 'sr-only'" role="status" aria-live="polite">{{ status }}</span>
   </section>
 </template>

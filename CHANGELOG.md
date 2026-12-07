@@ -5,6 +5,19 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Step 3 shows the content types again: with nothing ticked the preview failed with "no content type is selected", so
+  the checkboxes never appeared.
+- The guide renders bold, italic and links, and the bullets inside a numbered step no longer restart the numbering.
+- Empty date fields look empty (the Linux window drew today's date in them, though no limit was set).
+
+### Changed
+
+- Every content type is ticked by default; your own choice is still remembered.
+- A value in the guide has a small copy icon instead of a "Copy" button that broke the line.
+- The date and limit fields sit side by side.
+
 ## [0.2.17] - 2026-12-07
 
 ### Changed

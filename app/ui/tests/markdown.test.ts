@@ -14,6 +14,21 @@ describe("renderMarkdown", () => {
     expect(html).toContain("<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
   });
 
+  it("renders bold, italic and named links, and leaves code and names with underscores alone", () => {
+    expect(renderMarkdown("**x**")).toBe("<p><strong>x</strong></p>");
+    expect(renderMarkdown("1. **Два ключі** (`api_id`)")).toContain("<li><strong>Два ключі</strong> (<code>api_id</code>)</li>");
+    expect(renderMarkdown("an *important* api_id and 2 * 3 * 4")).toBe("<p>an <em>important</em> api_id and 2 * 3 * 4</p>");
+    expect(renderMarkdown("[the *site*](https://my.telegram.org)")).toContain('rel="noopener noreferrer">the <em>site</em></a>');
+    expect(renderMarkdown("[bad](javascript:alert(1))")).not.toContain("<a ");
+    expect(renderMarkdown("`**x**`")).toBe("<p><code>**x**</code></p>");
+  });
+
+  it("keeps bullets under a number inside its item, so the numbering goes on", () => {
+    const html = renderMarkdown("1. one\n2. two:\n   - a\n     wrapped\n   - b\n3. three");
+    expect(html).toBe("<ol>\n<li>one</li>\n<li>two:\n<ul>\n<li>a wrapped</li>\n<li>b</li>\n</ul></li>\n<li>three</li>\n</ol>");
+    expect(renderMarkdown("1. one\n\n```\nx\n```\n\n2. two")).toContain('<ol start="2">');
+  });
+
   it("links https addresses only and escapes markup", () => {
     const html = renderMarkdown("<https://my.telegram.org> and <script>alert(1)</script>");
     expect(html).toContain('<a href="https://my.telegram.org"');
@@ -23,7 +38,7 @@ describe("renderMarkdown", () => {
   it("puts a copy button after each code value when asked, with the text escaped", () => {
     const html = renderMarkdown("Title: `Media & \"Move\"`", { copyLabel: "Copy" });
     expect(html).toContain("<code>Media &amp; &quot;Move&quot;</code>");
-    expect(html).toContain('<button type="button" class="code-copy" data-copy="Media &amp; &quot;Move&quot;"');
+    expect(html).toContain('<button type="button" class="code-copy icon-copy" data-copy="Media &amp; &quot;Move&quot;"');
     expect(html).toContain('aria-label="Copy: Media &amp; &quot;Move&quot;"');
     expect(renderMarkdown("`x`")).not.toContain("button");
   });

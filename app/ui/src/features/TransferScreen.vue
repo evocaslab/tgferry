@@ -226,6 +226,12 @@ async function loadPreview(): Promise<void> {
 async function loadList(byUser: boolean): Promise<void> {
   const asked = ++listAsked;
   if (from.value === null) return;
+  if (ticked.value.length === 0) {
+    // Nothing ticked is nothing to list (the app refuses a plan with no type).
+    listing.value = null;
+    loadingList.value = false;
+    return;
+  }
   const chat = from.value;
   const dest = to.value ?? undefined;
   loadingList.value = true;
@@ -264,20 +270,33 @@ function selectChat(): void {
   if (counting.value) void guard(countCancel, false);
   stopCountPolling();
   count.value = null;
-  // The default is no type: a long chat is moved by picking the types, never by accident (the saved choice returns).
+  // The default is every type (nothing is moved before Start); a saved choice, an empty one too, returns.
   ticked.value = loadTicked();
   void loadPreview();
 }
 
 const TICKED_KEY = "tgferry.ticked";
+// A Record, so a new content type in the generated union fails the type check until it is listed here.
+const ALL_KINDS = Object.keys({
+  text: true,
+  photo: true,
+  video: true,
+  document: true,
+  voice_note: true,
+  audio: true,
+  sticker_gif: true,
+  link: true,
+  poll_or_location: true,
+  other: true,
+} satisfies Record<ContentType, true>) as ContentType[];
 
 /** The last ticked types, kept in this browser profile (a convenience: no storage gives none). */
 function loadTicked(): ContentType[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(TICKED_KEY) ?? "[]");
-    return Array.isArray(saved) ? (saved.filter((k) => typeof k === "string") as ContentType[]) : [];
+    const saved: unknown = JSON.parse(localStorage.getItem(TICKED_KEY) ?? "null");
+    return Array.isArray(saved) ? (saved.filter((k) => typeof k === "string") as ContentType[]) : [...ALL_KINDS];
   } catch {
-    return [];
+    return [...ALL_KINDS];
   }
 }
 
@@ -459,34 +478,60 @@ onBeforeUnmount(() => {
         <div role="group" aria-labelledby="range-label" aria-describedby="range-help">
           <p id="range-label" class="muted">{{ t("transfer.range") }}</p>
           <p id="range-help" class="muted">{{ t("transfer.range.help") }}</p>
-          <label for="since">{{ t("transfer.since") }}</label>
-          <input id="since" v-model="since" type="date" :max="until || undefined" :disabled="running" />
-          <label for="until">{{ t("transfer.until") }}</label>
-          <input id="until" v-model="until" type="date" :min="since || undefined" :disabled="running" />
+          <div class="fields">
+            <div>
+              <label for="since">{{ t("transfer.since") }}</label>
+              <input
+                id="since"
+                v-model="since"
+                type="date"
+                :class="{ empty: !since }"
+                :max="until || undefined"
+                :disabled="running"
+              />
+            </div>
+            <div>
+              <label for="until">{{ t("transfer.until") }}</label>
+              <input
+                id="until"
+                v-model="until"
+                type="date"
+                :class="{ empty: !until }"
+                :min="since || undefined"
+                :disabled="running"
+              />
+            </div>
+          </div>
         </div>
         <div role="group" aria-labelledby="caps-label" aria-describedby="caps-help">
           <p id="caps-label" class="muted">{{ t("transfer.caps") }}</p>
           <p id="caps-help" class="muted">{{ t("transfer.caps.help") }}</p>
-          <label for="max-messages">{{ t("transfer.max_messages") }}</label>
-          <input
-            id="max-messages"
-            v-model.lazy="maxMessages"
-            type="number"
-            min="1"
-            step="1"
-            inputmode="numeric"
-            :disabled="running || paged"
-          />
-          <label for="max-megabytes">{{ t("transfer.max_megabytes") }}</label>
-          <input
-            id="max-megabytes"
-            v-model.lazy="maxMegabytes"
-            type="number"
-            min="0"
-            step="any"
-            inputmode="decimal"
-            :disabled="running || paged"
-          />
+          <div class="fields">
+            <div>
+              <label for="max-messages">{{ t("transfer.max_messages") }}</label>
+              <input
+                id="max-messages"
+                v-model.lazy="maxMessages"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                :disabled="running || paged"
+              />
+            </div>
+            <div>
+              <label for="max-megabytes">{{ t("transfer.max_megabytes") }}</label>
+              <input
+                id="max-megabytes"
+                v-model.lazy="maxMegabytes"
+                type="number"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                :disabled="running || paged"
+              />
+            </div>
+          </div>
         </div>
         <div role="group" aria-labelledby="paged-label" aria-describedby="paged-help">
           <p id="paged-label" class="muted">{{ t("transfer.paged") }}</p>
