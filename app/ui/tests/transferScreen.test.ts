@@ -30,6 +30,8 @@ vi.mock("../src/api/queries", () => ({
   countCancel: () => countCancel(),
   deletePreview: vi.fn(),
   deleteRun: vi.fn(),
+  deleteStatus: vi.fn(),
+  deleteCancel: vi.fn(),
   preview: (...args: unknown[]) => preview(...args),
   planList: (...args: unknown[]) => planList(...args),
   reportSave: (...args: unknown[]) => reportSave(...args),

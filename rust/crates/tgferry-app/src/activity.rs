@@ -77,6 +77,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.item.failed",
     "activity.retry.flood",
     "activity.retry.temporary",
+    "activity.delete.cancel",
+    "activity.delete.cancel_asked",
     "activity.delete.count",
     "activity.delete.counted",
     "activity.delete.run",
@@ -296,13 +298,20 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
             "activity.transfer.reset",
             Plain("activity.transfer.reset_ok"),
         ),
+        _ => return delete_command(name),
+    };
+    Some(CommandNotes { kind, start, ok })
+}
+
+/// [`for_command`] of the commands that delete the moved messages.
+fn delete_command(name: &str) -> Option<CommandNotes> {
+    use OkText::{From, Plain};
+    let (start, ok) = match name {
         "delete_preview" => (
-            K::Delete,
             "activity.delete.count",
             From(|v| ("activity.delete.counted", vec![num(v, "count")])),
         ),
         "delete_run" => (
-            K::Delete,
             "activity.delete.run",
             From(|v| {
                 (
@@ -311,8 +320,13 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
                 )
             }),
         ),
+        "delete_cancel" => (
+            "activity.delete.cancel",
+            Plain("activity.delete.cancel_asked"),
+        ),
         _ => return None,
     };
+    let kind = ActivityKind::Delete;
     Some(CommandNotes { kind, start, ok })
 }
 

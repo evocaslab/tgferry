@@ -14,6 +14,7 @@ import type { CredentialsSave } from "./CredentialsSave";
 import type { DeleteInfo } from "./DeleteInfo";
 import type { DeleteRequest } from "./DeleteRequest";
 import type { DeleteResult } from "./DeleteResult";
+import type { DeleteStatus } from "./DeleteStatus";
 import type { LangArg } from "./LangArg";
 import type { LoginPhone } from "./LoginPhone";
 import type { LoginSecret } from "./LoginSecret";
@@ -48,6 +49,8 @@ export interface CommandMap {
   preview: { args: PreviewRequest; returns: PreviewInfo };
   plan_list: { args: PreviewRequest; returns: PlanList };
   count_start: { args: CountRequest; returns: CountStatus };
+  delete_status: { args: void; returns: DeleteStatus };
+  delete_cancel: { args: void; returns: DeleteStatus };
   count_status: { args: void; returns: CountStatus };
   count_cancel: { args: void; returns: CountStatus };
   report_save: { args: ReportSaveRequest; returns: ReportSaved };
@@ -82,6 +85,8 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "preview",
   "plan_list",
   "count_start",
+  "delete_status",
+  "delete_cancel",
   "count_status",
   "count_cancel",
   "report_save",

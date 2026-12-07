@@ -15,7 +15,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tgferry_core::chunk;
-use tgferry_core::cleanup;
 use tgferry_core::config::{self, Credentials};
 use tgferry_core::dedupe::Dedupe;
 use tgferry_core::login::LoginStep;
@@ -38,14 +37,15 @@ use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
     ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
     ContentType, CountRequest, CountState, CountStatus, CredentialsInfo, CredentialsSave,
-    DeleteInfo, DeleteRequest, DeleteResult, ErrorCode, FoundBy, KindCount, KindRow, LoginPhone,
-    LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
-    ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
-    TransferStatus,
+    DeleteStatus, ErrorCode, FoundBy, KindCount, KindRow, LoginPhone, LoginSecret, LoginState,
+    PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage, ReportSaveRequest,
+    ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState, TransferStatus,
 };
 use crate::histories::Histories;
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
 
+#[path = "deleting.rs"]
+mod deleting;
 #[path = "waiting.rs"]
 mod waiting;
 use waiting::{ActivitySleeper, flood_end, policy_of};
@@ -129,6 +129,9 @@ struct Inner {
     /// The background count. Taken alone (never while holding the session).
     count: Mutex<CountSlot>,
     control: Control,
+    /// How far the delete check or run is, and the user's "stop" for it. Taken alone.
+    deletion: Mutex<DeleteStatus>,
+    delete_stop: AtomicBool,
     /// What the app did, for the status bar. Taken last and alone (never held while taking another lock).
     activity: Mutex<ActivityLog>,
 }
@@ -510,6 +513,8 @@ impl App {
                     handle: None,
                 }),
                 control: Control::new(),
+                deletion: Mutex::new(deleting::none()),
+                delete_stop: AtomicBool::new(false),
                 activity: Mutex::new(ActivityLog::new()),
             }),
         };
@@ -1597,79 +1602,6 @@ impl App {
             status.wait_seconds = Some(seconds);
         }
         Ok(status)
-    }
-
-    /// The messages the last finished transfer moved that are still in the source chat, and the request behind them.
-    fn deletable(
-        &self,
-        account: &mut dyn Account,
-    ) -> Result<(TransferRequest, String, Vec<tgferry_core::model::MessageId>), ApiError> {
-        let request = {
-            let slot = lock(&self.inner.transfer)?;
-            if slot.status.state != TransferState::Finished {
-                return Err(ApiError::new(
-                    ErrorCode::NotFinished,
-                    "deleting needs a finished transfer",
-                ));
-            }
-            slot.request.clone().ok_or_else(|| {
-                ApiError::new(ErrorCode::NotFinished, "deleting needs a finished transfer")
-            })?
-        };
-        let chat = find(account, &self.inner.search, request.from, Role::Source)?;
-        let history = account.messages(chat.id).map_err(|e| telegram(&e))?;
-        let state = FileStore::new(
-            self.inner
-                .paths
-                .state_file(&self.state_name(request.from, request.to)),
-        )
-        .load()
-        .map_err(|e| files(&e))?;
-        let ids = cleanup::deletable(chat.id, &history, &filter_of(&request.kinds), &state);
-        Ok((request, chat.title, ids))
-    }
-
-    /// How many moved messages deleting would remove from the source chat. Changes nothing.
-    pub fn delete_preview(&self) -> Result<DeleteInfo, ApiError> {
-        self.with_account(|a| {
-            let (_, title, ids) = self.deletable(a)?;
-            Ok(DeleteInfo {
-                title,
-                count: u32_of(ids.len()),
-            })
-        })
-    }
-
-    /// Delete the moved messages from the source chat for good. The caller passes the count it showed: when the number
-    /// is not the same now, nothing is deleted.
-    pub fn delete_run(&self, input: &DeleteRequest) -> Result<DeleteResult, ApiError> {
-        self.with_account(|a| {
-            let (request, _, ids) = self.deletable(a)?;
-            if u32_of(ids.len()) != input.confirm_count {
-                return Err(ApiError::new(
-                    ErrorCode::ConfirmMismatch,
-                    format!(
-                        "{} messages would be deleted, not {}",
-                        ids.len(),
-                        input.confirm_count
-                    ),
-                ));
-            }
-            let report = cleanup::delete_moved(a, request.from, &ids);
-            lock(&self.inner.search)?.refresh();
-            lock(&self.inner.histories)?.forget(request.from);
-            tracing::info!(
-                requested = report.requested,
-                deleted = report.deleted,
-                "moved messages deleted from the source chat"
-            );
-            Ok(DeleteResult {
-                requested: u32_of(report.requested),
-                deleted: u32_of(report.deleted),
-                failed: u32_of(report.failed()),
-                message: report.error,
-            })
-        })
     }
 }
 

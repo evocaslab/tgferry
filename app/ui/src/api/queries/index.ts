@@ -10,6 +10,7 @@ import type {
   CountStatus,
   DeleteInfo,
   DeleteResult,
+  DeleteStatus,
   Lang,
   PlanList,
   PreviewInfo,
@@ -43,6 +44,9 @@ export const chatSearch = (query: string, all = false): Promise<ChatSearchResult
 export const deletePreview = (): Promise<DeleteInfo> => call("delete_preview");
 export const deleteRun = (confirmCount: number): Promise<DeleteResult> =>
   call("delete_run", { confirm_count: confirmCount });
+/** How far a delete check or a deletion is; polled while one is out. */
+export const deleteStatus = (): Promise<DeleteStatus> => call("delete_status");
+export const deleteCancel = (): Promise<DeleteStatus> => call("delete_cancel");
 /**
  * The optional limits of a transfer as the screen's fields give them (all text): the dates `YYYY-MM-DD` (UTC), the
  * most messages and the most megabytes. An empty or invalid field is no limit on that side.

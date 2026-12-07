@@ -7,6 +7,7 @@ import type {
   CountStatus,
   DeleteInfo,
   DeleteResult,
+  DeleteStatus,
   PlanList,
   PreviewInfo,
   TransferStatus,
@@ -15,8 +16,10 @@ import {
   countCancel,
   countStart,
   countStatus,
+  deleteCancel,
   deletePreview,
   deleteRun,
+  deleteStatus,
   planList,
   preview,
   reportSave,
@@ -364,6 +367,38 @@ const deleteResult = ref<DeleteResult | null>(null);
 const deleteError = ref<ApiError | null>(null);
 const deleteConfirmed = ref(false);
 const deleting = ref(false);
+
+// Both steps read the whole source chat: show how far they are while the call is out.
+const deleteStep = ref<DeleteStatus | null>(null);
+let deleteTimer: ReturnType<typeof setInterval> | undefined;
+watch(deleting, (busy) => {
+  clearInterval(deleteTimer);
+  deleteStep.value = null;
+  if (!busy) return;
+  deleteTimer = setInterval(() => {
+    // A missed poll is no error of the step itself; the next one tries again.
+    void deleteStatus().then(
+      (s) => {
+        if (deleting.value) deleteStep.value = s;
+      },
+      () => undefined,
+    );
+  }, 500);
+});
+onBeforeUnmount(() => clearInterval(deleteTimer));
+const deleteText = computed(() => {
+  const s = deleteStep.value;
+  if (!s) return null;
+  if (s.reading !== null) return t("transfer.delete.reading", s.reading);
+  return s.total > 0 ? t("transfer.delete.progress", s.deleted, s.total) : null;
+});
+async function stopDelete(): Promise<void> {
+  try {
+    await deleteCancel();
+  } catch (e) {
+    deleteError.value = toApiError(e);
+  }
+}
 
 async function checkDelete(): Promise<void> {
   if (deleting.value) return;
@@ -715,6 +750,10 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="deleting" :aria-busy="deleting" @click="checkDelete">
         {{ t("transfer.delete.check") }}
       </button>
+      <template v-if="deleting">
+        <button type="button" @click="stopDelete">{{ t("transfer.delete.stop") }}</button>
+        <p v-if="deleteText" role="status">{{ deleteText }}</p>
+      </template>
       <template v-if="deleteInfo">
         <p v-if="deleteInfo.count === 0" class="muted">{{ t("transfer.delete.none") }}</p>
         <template v-else>

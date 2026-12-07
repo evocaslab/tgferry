@@ -3,4 +3,4 @@
 /**
  * Why a call failed; the UI maps each code to a translated message.
  */
-export type ErrorCode = "invalid" | "unknown_command" | "no_credentials" | "not_logged_in" | "unknown_chat" | "same_chat" | "secret_chat" | "not_member" | "no_kinds" | "busy" | "bad_date_range" | "bad_report_name" | "no_report" | "not_finished" | "confirm_mismatch" | "not_implemented" | "telegram" | "flood_wait" | "files" | "internal";
+export type ErrorCode = "invalid" | "unknown_command" | "no_credentials" | "not_logged_in" | "unknown_chat" | "same_chat" | "secret_chat" | "not_member" | "no_kinds" | "busy" | "bad_date_range" | "bad_report_name" | "no_report" | "not_finished" | "confirm_mismatch" | "stopped" | "not_implemented" | "telegram" | "flood_wait" | "files" | "internal";

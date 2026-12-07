@@ -22,6 +22,7 @@ export type { CredentialsSave } from "./CredentialsSave";
 export type { DeleteInfo } from "./DeleteInfo";
 export type { DeleteRequest } from "./DeleteRequest";
 export type { DeleteResult } from "./DeleteResult";
+export type { DeleteStatus } from "./DeleteStatus";
 export type { ErrorCode } from "./ErrorCode";
 export type { FoundBy } from "./FoundBy";
 export type { KindCount } from "./KindCount";
