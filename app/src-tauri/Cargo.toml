@@ -4,7 +4,7 @@
 [package]
 name = "tgferry"
 description = "tgferry desktop app: ferries messages between two chats of one Telegram account (Tauri 2 + Vue 3)."
-version = "0.2.22"
+version = "0.2.23"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.23] - 2026-12-07
+
+### Changed
+
+- feat(delete): the delete check and run show how far they are and can be stopped (b259168)
+
 ## [0.2.22] - 2026-12-07
 
 ### Fixed
