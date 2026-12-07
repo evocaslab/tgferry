@@ -16,6 +16,8 @@
 //!   need the history ([`Account::chat_content`], [`Account::history_page`] page by page within a time budget).
 //! - **History**: `iter_messages` oldest first, one [`Message`] per message; service messages are skipped. The
 //!   dedupe key is the document or photo id (the same file forwarded keeps its id), a per-message id for text.
+//! - **Paged search**: [`Account::messages_page`] is one `messages.search` (or `getHistory` when the query narrows
+//!   nothing) of at most 100 messages, whatever page size is asked.
 //! - **Destination window**: [`Account::recent_messages`] reads only the newest `limit` messages of the destination
 //!   (`iter_messages` newest first, stopped by `limit`; the plan asks for [`crate::traits::DESTINATION_WINDOW`]), so a
 //!   plan can skip files that are already there.
@@ -48,6 +50,7 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
 
 use crate::chat_ref::{self, ChatRef};
+use crate::chunk::{MessagePage, Query};
 use crate::config::Credentials;
 use crate::login::{Login, LoginStep};
 use crate::model::{
@@ -57,6 +60,8 @@ use crate::overview::{self, ChatCounts, HistoryPage, Peek};
 use crate::session_store;
 use crate::telegram_map::{self, DocFacts, MediaClass};
 use crate::traits::{Account, CallResult, TransferError};
+
+mod search;
 
 /// Telegram forwards at most this many messages in one call.
 const FORWARD_BATCH: usize = 100;
@@ -177,13 +182,73 @@ fn live_document(d: &grammers_client::media::Document) -> Option<&tl::types::Doc
 
 /// Everything the core needs to know about one message, plus what a copy needs later.
 fn describe(chat: ChatId, m: &TgMessage) -> (Message, CopyInfo) {
+    describe_parts(
+        chat,
+        Parts {
+            id: m.id(),
+            text: m.text(),
+            entities: m.fmt_entities(),
+            media: m.media(),
+            grouped_id: m.grouped_id(),
+            date: m.date().as_second(),
+        },
+    )
+}
+
+/// What [`describe_parts`] reads, taken from a client message or from a raw answer.
+struct Parts<'a> {
+    id: MessageId,
+    text: &'a str,
+    entities: Option<&'a Vec<tl::enums::MessageEntity>>,
+    media: Option<Media>,
+    grouped_id: Option<i64>,
+    date: i64,
+}
+
+/// A raw answered message: its id, and what the core needs unless it is a service or an empty message.
+fn describe_raw(
+    chat: ChatId,
+    raw: &tl::enums::Message,
+) -> (MessageId, Option<(Message, CopyInfo)>) {
+    let described = match raw {
+        tl::enums::Message::Message(m) => Some(describe_parts(
+            chat,
+            Parts {
+                id: m.id,
+                text: &m.message,
+                entities: m.entities.as_ref(),
+                media: m.media.clone().and_then(Media::from_raw),
+                grouped_id: m.grouped_id,
+                date: i64::from(m.date),
+            },
+        )),
+        tl::enums::Message::Service(_) | tl::enums::Message::Empty(_) => None,
+    };
+    (raw.id(), described)
+}
+
+/// The messages of an answer to `messages.search` or `messages.getHistory`.
+fn answered(answer: tl::enums::messages::Messages) -> CallResult<Vec<tl::enums::Message>> {
+    use tl::enums::messages::Messages;
+    match answer {
+        Messages::Messages(m) => Ok(m.messages),
+        Messages::Slice(m) => Ok(m.messages),
+        Messages::ChannelMessages(m) => Ok(m.messages),
+        // Only sent for a non-zero hash, which is never asked.
+        Messages::NotModified(_) => Err(TransferError::Fatal(
+            "unexpected \"not modified\" answer".to_owned(),
+        )),
+    }
+}
+
+fn describe_parts(chat: ChatId, m: Parts<'_>) -> (Message, CopyInfo) {
     let mut info = CopyInfo {
-        text: m.text().to_owned(),
-        entities: m.fmt_entities().cloned(),
+        text: m.text.to_owned(),
+        entities: m.entities.cloned(),
         ..CopyInfo::default()
     };
-    let own_id = format!("msg:{chat}:{}", m.id());
-    let (class, unique_id, size, expired) = match m.media() {
+    let own_id = format!("msg:{chat}:{}", m.id);
+    let (class, unique_id, size, expired) = match m.media {
         None => (None, own_id, 0, false),
         Some(Media::Photo(p)) => {
             let live = matches!(p.raw.photo, Some(tl::enums::Photo::Photo(_)));
@@ -211,14 +276,14 @@ fn describe(chat: ChatId, m: &TgMessage) -> (Message, CopyInfo) {
     };
     let message = Message {
         chat,
-        id: m.id(),
+        id: m.id,
         unique_id,
         kind: telegram_map::content_kind(class),
         size,
         expired,
-        grouped_id: m.grouped_id(),
-        date: m.date().as_second(),
-        caption: (!m.text().is_empty() && class.is_some()).then(|| m.text().to_owned()),
+        grouped_id: m.grouped_id,
+        date: m.date,
+        caption: (!m.text.is_empty() && class.is_some()).then(|| m.text.to_owned()),
         file_name: info.name.clone(),
     };
     (message, info)
@@ -725,6 +790,42 @@ impl Account for MtprotoAccount {
             out.push(message);
         }
         Ok(out)
+    }
+
+    /// One request per page: Telegram narrows by kind, date and text, and [`Query::matches`] decides. Telegram's text
+    /// search goes by words, so a fragment from the middle of a word may be left out.
+    fn messages_page(
+        &mut self,
+        chat: ChatId,
+        query: &Query,
+        after: Option<MessageId>,
+        limit: usize,
+    ) -> CallResult<MessagePage> {
+        self.require_login()?;
+        let request = search::page_request(self.peer_ref(chat)?.into(), query, after, limit);
+        let client = self.client.clone();
+        let answer = self.runtime.block_on(async move {
+            match request {
+                search::PageRequest::Search(r) => client.invoke(&*r).await,
+                search::PageRequest::History(r) => client.invoke(&r).await,
+            }
+            .map_err(|e| map_error(&e))
+        })?;
+        let read: Vec<_> = answered(answer)?
+            .iter()
+            .map(|m| describe_raw(chat, m))
+            .collect();
+        let next = search::next_after(read.iter().map(|(id, _)| *id), after);
+        let mut messages = Vec::new();
+        for (message, info) in read.into_iter().filter_map(|(_, described)| described) {
+            if after.is_none_or(|a| message.id > a) && query.matches(&message) {
+                self.copy_info.insert((chat, message.id), info);
+                messages.push(message);
+            }
+        }
+        messages.sort_by_key(|m| m.id);
+        tracing::info!(chat, messages = messages.len(), "search page read");
+        Ok(MessagePage { messages, next })
     }
 
     fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {
