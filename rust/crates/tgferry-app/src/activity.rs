@@ -57,6 +57,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.transfer.started",
     "activity.transfer.run",
     "activity.transfer.planned",
+    "activity.transfer.reading",
     "activity.transfer.progress",
     "activity.transfer.finished",
     "activity.transfer.paused",

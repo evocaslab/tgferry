@@ -629,6 +629,8 @@ pub struct TransferStatus {
     pub wait_seconds: Option<u32>,
     /// When that wait ends (Unix ms); nothing is asked of Telegram for this transfer before it.
     pub resume_at_ms: Option<i64>,
+    /// While the source chat is being read, before anything is sent: messages read so far.
+    pub reading: Option<u32>,
     /// English detail of a failure.
     pub message: Option<String>,
 }

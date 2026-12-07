@@ -48,7 +48,7 @@ use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
 
 #[path = "waiting.rs"]
 mod waiting;
-use waiting::{ActivitySleeper, flood_end, policy_of, read_both};
+use waiting::{ActivitySleeper, flood_end, policy_of};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
     ApiError::new(
@@ -164,7 +164,16 @@ fn idle() -> TransferStatus {
         eta_seconds: None,
         wait_seconds: None,
         resume_at_ms: None,
+        reading: None,
         message: None,
+    }
+}
+
+/// A run paused before it had read the source: nothing was sent.
+fn stopped_reading() -> TransferStatus {
+    TransferStatus {
+        state: TransferState::Paused,
+        ..idle()
     }
 }
 
@@ -270,6 +279,7 @@ fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> Transf
         },
         wait_seconds: None,
         resume_at_ms: None,
+        reading: None,
         message: None,
     }
 }
@@ -1409,17 +1419,11 @@ impl App {
         )
         .map_err(|e| e.to_string())?;
         let policy = policy_of(request);
-        let mut sleeper = ActivitySleeper::new(self, op);
         let kinds = filter_of(&request.kinds);
-        let read = read_both(
-            account,
-            &mut sleeper,
-            &policy,
-            (pair.from.id, &kinds),
-            pair.to.id,
-        );
+        let read = self.read_both(account, op, &policy, (pair.from.id, &kinds), pair.to.id);
         let (messages, present) = match read {
-            Ok(read) => read,
+            Ok(Some(read)) => read,
+            Ok(None) => return Ok(stopped_reading()),
             Err(TransferError::FloodWait { seconds }) => return Ok(flood_end(seconds)),
             Err(e) => return Err(e.into()),
         };

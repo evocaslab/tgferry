@@ -66,6 +66,10 @@ wait_seconds: number | null,
  */
 resume_at_ms: number | null,
 /**
+ * While the source chat is being read, before anything is sent: messages read so far.
+ */
+reading: number | null,
+/**
  * English detail of a failure.
  */
 message: string | null, };

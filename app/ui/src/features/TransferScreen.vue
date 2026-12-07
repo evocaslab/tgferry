@@ -666,8 +666,15 @@ onBeforeUnmount(() => {
       <p>
         <strong>{{ t(`transfer.state.${status.state}`) }}</strong>
       </p>
-      <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
-      <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
+      <!-- While the source is read the total is not known: the bar moves without a value, next to the count. -->
+      <template v-if="status.reading !== null">
+        <progress aria-labelledby="progress-text"></progress>
+        <p id="progress-text">{{ t("transfer.reading", status.reading) }}</p>
+      </template>
+      <template v-else>
+        <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
+        <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
+      </template>
       <p class="muted">
         {{ t("transfer.forwarded", status.forwarded) }}, {{ t("transfer.reuploaded", status.reuploaded) }},
         {{ t("transfer.failed", status.failed) }}

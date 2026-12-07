@@ -65,6 +65,7 @@ const running: TransferStatus = {
   eta_seconds: null,
   wait_seconds: null,
   resume_at_ms: null,
+  reading: null,
   message: null,
 };
 const busy: ApiError = { code: "busy", message: "another call is in progress" };
@@ -279,6 +280,18 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     return w;
   }
+
+  it("shows how many messages are read instead of 0 of 0, and Pause is on", async () => {
+    transferStatus.mockResolvedValue({ ...running, total: 0, done: 0, reading: 1200 });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.reading");
+    expect(w.text()).not.toContain("transfer.progress");
+    expect(w.find("progress").attributes("value")).toBeUndefined();
+    const pause = w.findAll("button").find((b) => b.text() === "transfer.pause");
+    expect(pause?.attributes("disabled")).toBeUndefined();
+    w.unmount();
+  });
 
   it("the max messages and max size fields are labelled and reach the preview, the list and Start", async () => {
     const w = await mountPicked();
