@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.22] - 2026-12-07
+
 ### Fixed
 
 - Checking and deleting the moved messages show how many messages are read and deleted, and have a Stop button.
