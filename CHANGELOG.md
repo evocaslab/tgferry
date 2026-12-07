@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.21] - 2026-12-07
+
 ### Added
 
 - When Telegram asks to wait, the app shows a countdown with the time it ends and continues by itself then (never
