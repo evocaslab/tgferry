@@ -50,6 +50,8 @@ pub enum ErrorCode {
     NotFinished,
     /// The count the user confirmed is not the number of messages that would be deleted now.
     ConfirmMismatch,
+    /// The user stopped the step before it changed anything.
+    Stopped,
     /// The real Telegram client is not built in yet (only the demo works).
     NotImplemented,
     /// Telegram refused the call (wrong code or password, banned, flood wait); `message` has the detail.
@@ -304,6 +306,17 @@ pub struct DeleteInfo {
     pub title: String,
     /// Messages verified as moved that are still in the source chat.
     pub count: u32,
+}
+
+/// How far a delete check or a deletion is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DeleteStatus {
+    /// While the source chat is read: messages read so far.
+    pub reading: Option<u32>,
+    /// Messages to delete (0 until the deletion starts).
+    pub total: u32,
+    /// Messages deleted so far.
+    pub deleted: u32,
 }
 
 /// Confirm the deletion: the count that was shown must still be the count.

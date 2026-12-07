@@ -138,6 +138,8 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         },
         delete_preview: () => ({ title: "Родина", count: 0 }),
         delete_run: () => ({ requested: 0, deleted: 0, failed: 0 }),
+        delete_status: () => ({ reading: null, total: 0, deleted: 0 }),
+        delete_cancel: () => ({ reading: null, total: 0, deleted: 0 }),
         preview: () => ({
           title: "Родина",
           mode: "forward",
