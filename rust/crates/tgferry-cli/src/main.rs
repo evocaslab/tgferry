@@ -530,7 +530,7 @@ fn paged(
         other => CliError::Message(other.to_string()),
     };
     if dry_run {
-        let found = chunk::survey(job, account, store).map_err(chunk_error)?;
+        let found = chunk::survey(job, account, store, &mut ThreadSleeper).map_err(chunk_error)?;
         writeln!(
             out,
             "plan: {} messages ({} albums) ({} bytes) in {} pages of up to {}; skipped: {} duplicates, {} expired, {} at the destination",

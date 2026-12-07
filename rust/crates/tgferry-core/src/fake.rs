@@ -148,6 +148,8 @@ pub struct FakeAccount {
     pub messages: BTreeMap<ChatId, Vec<Message>>,
     /// Failures handed out by the next calls (one per call, front first), whatever the call.
     pub script: VecDeque<TransferError>,
+    /// Failures handed out by the next [`Account::messages_page`] calls only.
+    pub search_script: VecDeque<TransferError>,
     /// Sends the account accepted.
     pub sent: Vec<Sent>,
     /// Chats whose forward is refused (as `restrict saving content` does).
@@ -432,6 +434,7 @@ impl Account for FakeAccount {
         limit: usize,
     ) -> CallResult<MessagePage> {
         self.calls.search_pages += 1;
+        self.search_script.pop_front().map_or(Ok(()), Err)?;
         self.scripted()?;
         let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         Ok(page_after(history, query, after, limit))

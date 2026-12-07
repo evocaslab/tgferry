@@ -241,9 +241,60 @@ fn a_dry_run_counts_by_pages_and_moves_nothing() {
     let store = MemoryStore::default();
     let query = everything();
     let source = src(&a_account);
-    let found = survey(&job(&source, &query, 300), &mut a, &store).expect("survey");
+    let found = survey(
+        &job(&source, &query, 300),
+        &mut a,
+        &store,
+        &mut RecordingSleeper::default(),
+    )
+    .expect("survey");
     assert_eq!(found.messages, 2_000);
     assert!(found.stats.max_resident <= 300);
     assert_eq!(a.sent.len(), 0);
     assert!(store.state.cursor.is_none());
+}
+
+#[test]
+fn a_failed_page_fetch_is_waited_out_and_nothing_is_copied_twice() {
+    let mut a = account(50);
+    a.search_script = [
+        TransferError::FloodWait { seconds: 30 },
+        TransferError::Transient("net".into()),
+    ]
+    .into();
+    let source = src(&a);
+    let query = everything();
+    let mut sleeper = RecordingSleeper::default();
+    let (outcome, _, _) = run(
+        &job(&source, &query, MIN_PAGE),
+        &mut a,
+        &mut MemoryStore::default(),
+        &mut sleeper,
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect("run");
+    assert_eq!(outcome, Outcome::Finished);
+    assert_eq!(sleeper.waits.len(), 2);
+    let moved = forwarded(&a);
+    assert_eq!(moved.len(), 50);
+    assert_eq!(moved.iter().collect::<BTreeSet<_>>().len(), 50);
+}
+
+#[test]
+fn a_page_flood_wait_above_the_cap_pauses_the_run_and_keeps_the_cursor() {
+    let mut a = account(50);
+    let query = everything();
+    let saved = Cursor {
+        chat: SRC,
+        query: query.key(),
+        after: 10,
+    };
+    let mut store = MemoryStore::default();
+    store.state.cursor = Some(saved.clone());
+    a.search_script = [TransferError::FloodWait { seconds: 7200 }].into();
+    let (outcome, _, _) = go(&mut a, &query, MIN_PAGE, &mut store, &Control::new());
+    assert_eq!(outcome, Outcome::FloodWait { seconds: 7200 });
+    assert_eq!(store.state.cursor, Some(saved));
+    assert_eq!(forwarded(&a), Vec::<MessageId>::new());
 }
