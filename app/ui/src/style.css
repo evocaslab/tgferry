@@ -418,6 +418,23 @@ ul.results button:hover:not(:disabled) {
 ul.results button:focus-visible {
   outline-offset: -2px;
 }
+/* Narrow for its text size (a phone-wide window at big text): a long title wraps into a row taller than the list box,
+   whose buttons could then never be fully on screen. The page scrolls instead of a second box, and the row gives the
+   decorative kind icon's width to the text (the kind is written next to the title). `em` here is the picker's font. */
+.picker {
+  container: picker / inline-size;
+}
+@container picker (max-width: 14em) {
+  ul.results {
+    max-height: none;
+  }
+  ul.results li > button:first-child {
+    padding-inline: 6px;
+  }
+  ul.results li > button:first-child > .icon {
+    display: none;
+  }
+}
 /* A password field with its reveal button (44 px target). */
 .reveal-field {
   display: inline-flex;
