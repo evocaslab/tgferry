@@ -157,7 +157,7 @@ test.describe("keyboard behaviour", () => {
     test("the search field has the caret on open, and the rows are reached by arrows", async ({ page }) => {
       expect(await focusedId(page)).toBe("from-search");
       await page.keyboard.press("ArrowDown");
-      const rows = page.locator("#from-results button:not(:disabled)");
+      const rows = page.locator("#from-results li > button:first-child:not(:disabled)");
       await expect(rows.nth(0)).toBeFocused();
       await page.keyboard.press("ArrowDown");
       await expect(rows.nth(1)).toBeFocused();
@@ -201,7 +201,8 @@ test.describe("keyboard behaviour", () => {
       await page.keyboard.press("Enter");
       // Both picked: focus moves to step 3, whose legend is read out.
       await expect(page.locator("fieldset.step[tabindex='-1']")).toBeFocused();
-      await page.keyboard.press("Tab");
+      // "All" and "None" come before the first type.
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
       expect(await page.evaluate(() => document.activeElement?.getAttribute("type"))).toBe("checkbox");
     });
 
@@ -210,7 +211,7 @@ test.describe("keyboard behaviour", () => {
       await page.keyboard.press("Enter");
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
-      await page.keyboard.press("Tab");
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
       const first = page.locator("fieldset.step[tabindex='-1'] input[type=checkbox]").first();
       await expect(first).toBeChecked();
       await page.keyboard.press("Space");
