@@ -159,7 +159,7 @@ An AI agent that runs the tool for a user reads [skills/tgferry/SKILL.md](skills
 `tgferry-cli` commands, the demo account, dry runs first, and the rule that the agent never handles the user's `api_id`,
 `api_hash`, login code, two-step password or session. An agent that changes the code reads [AGENTS.md](AGENTS.md) (the
 binding rules) and [ARCHITECTURE.md](ARCHITECTURE.md) (the structure); [docs/user-stories.md](docs/user-stories.md)
-says what the tool is for.
+says what the tool is for; [docs/shared-code.md](docs/shared-code.md) says what comes from shared libraries.
 
 ## Safety
 
