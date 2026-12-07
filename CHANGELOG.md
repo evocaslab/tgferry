@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- With big text on a narrow window, a chat with a very long title can again be brought fully on screen: the chat list
+  scrolls with the page there instead of in its own box.
+
 ## [0.2.19] - 2026-12-07
 
 ### Changed
