@@ -17,6 +17,13 @@ versioning: [SemVer](https://semver.org/).
 - Every content type is ticked by default; your own choice is still remembered.
 - A value in the guide has a small copy icon instead of a "Copy" button that broke the line.
 - The date and limit fields sit side by side.
+## [0.2.17] - 2026-12-07
+
+### Changed
+
+- docs: opt in to the dev-flow conformance check (ddcf398)
+- wip: test assert message carries no chat field (CodeQL rust/cleartext-logging #2) (24b5d8c)
+- docs: dev flow (kind, tiers, release, changelog rule) and Atlas model docs/architecture/dev-flow (b9b3e36)
 
 ## [0.2.16] - 2026-12-06
 
