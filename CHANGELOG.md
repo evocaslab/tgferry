@@ -10,6 +10,7 @@ versioning: [SemVer](https://semver.org/).
 - When Telegram asks to wait, the app shows a countdown with the time it ends and continues by itself then (never
   earlier). Pause and Cancel work during the wait, a new checkbox turns the automatic continuing off, and a waiting
   transfer is still there after the app is closed and opened again (it must be open to continue).
+## [0.2.20] - 2026-12-07
 
 ### Fixed
 
