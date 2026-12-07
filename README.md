@@ -187,4 +187,5 @@ The name and the logo are not licensed.
 | `cargo-deny` (tool) | develop, ci (supply-chain) | optional | advisories, licenses and bans for the Rust dependencies |
 | `crates.io,static.crates.io,github.com,registry.npmjs.org` (network) | develop, ci, release | required | the first build fetches crates and packages; later builds work offline |
 | `telegram.org` (network) | run (telegram) | required | the real transfer talks MTProto to Telegram's data centers (the demo mode needs none) |
+| `playwright-chromium` (data) | test, ci (app-e2e) | optional | the browser of just app-e2e; q-check needs none |
 <!-- needs:end -->
