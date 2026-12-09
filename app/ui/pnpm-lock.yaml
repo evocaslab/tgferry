@@ -14,8 +14,8 @@ importers:
   .:
     dependencies:
       '@evocaslab/ui':
-        specifier: github:evocaslab/ui#v0.65.0
-        version: https://codeload.github.com/evocaslab/ui/tar.gz/ba001a3c8302d1fc171f8996e34e279036f09adf(vue@3.5.46(typescript@6.0.3))
+        specifier: github:evocaslab/ui#v0.66.1
+        version: git+https://github.com/evocaslab/ui.git#e5fdebfffabcd86c672a4c65164d5740b88f4e3f(vue@3.5.46(typescript@6.0.3))
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -127,9 +127,9 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@evocaslab/ui@https://codeload.github.com/evocaslab/ui/tar.gz/ba001a3c8302d1fc171f8996e34e279036f09adf':
-    resolution: {gitHosted: true, integrity: sha512-5w75YVI3dXii8XALw6itKOnhCNWx8Th70avtdTpXs6V7SeqUQ7QpIi+M3OFmpCuB8uoGlykfrdvj2EHEcFrKdw==, tarball: https://codeload.github.com/evocaslab/ui/tar.gz/ba001a3c8302d1fc171f8996e34e279036f09adf}
-    version: 0.65.0
+  '@evocaslab/ui@git+https://github.com/evocaslab/ui.git#e5fdebfffabcd86c672a4c65164d5740b88f4e3f':
+    resolution: {commit: e5fdebfffabcd86c672a4c65164d5740b88f4e3f, repo: https://github.com/evocaslab/ui.git, type: git}
+    version: 0.66.0
     peerDependencies:
       vue: ^3.5.0
       vue-router: ^4.4.0 || ^5.0.0
@@ -1328,7 +1328,7 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@evocaslab/ui@https://codeload.github.com/evocaslab/ui/tar.gz/ba001a3c8302d1fc171f8996e34e279036f09adf(vue@3.5.46(typescript@6.0.3))':
+  '@evocaslab/ui@git+https://github.com/evocaslab/ui.git#e5fdebfffabcd86c672a4c65164d5740b88f4e3f(vue@3.5.46(typescript@6.0.3))':
     dependencies:
       vue: 3.5.46(typescript@6.0.3)
 
