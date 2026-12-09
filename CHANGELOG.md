@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.24] - 2026-12-09
+
+### Changed
+
+- chore: repin @evocaslab/ui to v0.66.1 (36447d7)
+- docs: dev-flow rule in AGENTS.md (3ce09b7)
+
 ## [0.2.23] - 2026-12-07
 
 ### Changed
