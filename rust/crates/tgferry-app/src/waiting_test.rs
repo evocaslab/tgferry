@@ -1,5 +1,6 @@
 //! Tests of `waiting.rs`: a fake account asks to wait.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tgferry_core::fake::FakeAccount;
@@ -83,6 +84,32 @@ fn a_wait_is_counted_down_and_the_transfer_goes_on_by_itself() {
     assert_eq!(end.done, end.total);
     assert_eq!(end.forwarded + end.reuploaded, end.total);
     assert!(!app.pending_file().exists());
+}
+
+#[test]
+fn a_finish_and_the_end_of_a_long_wait_are_notified() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[1]);
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&shown);
+    app.set_notifier(move |_, text| seen.lock().expect("lock").push(text.to_owned()));
+    let table = crate::texts::table(crate::dto::Lang::Ua);
+
+    // A second's wait inside the run is not worth a notification; the end is.
+    app.transfer_start(&request(None)).expect("start");
+    until(&app, TransferState::Finished);
+    app.wait_idle();
+    assert_eq!(
+        *shown.lock().expect("lock"),
+        [table["notify.finished"].clone()]
+    );
+
+    shown.lock().expect("lock").clear();
+    app.wait_over(0, Duration::from_mins(5));
+    assert_eq!(
+        *shown.lock().expect("lock"),
+        [table["notify.resumed"].clone()]
+    );
 }
 
 #[test]

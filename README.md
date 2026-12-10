@@ -144,6 +144,12 @@ technical details live here.
   traffic); secret chats are device-bound and cannot be moved; expired media is skipped and counted as failed;
   `FLOOD_WAIT` (Telegram rate limit) is waited out, and a very long wait stops the run for a later resume; duplicates
   (same Telegram unique id) are copied once.
+- **Pacing:** with the real client the app and the command line leave 1 s between history pages and 3 s between
+  forwards or sends (`tgferry-core/src/pace.rs`). A `FLOOD_WAIT` doubles that interval (at most 60 s); every 20
+  successes in a row take a fifth off, never below the start. Telegram publishes no limits for user accounts, so these
+  numbers are a judgement, not a promise. The demo account is not paced.
+- **Notifications:** the window shows a system notification when a waiting transfer continues by itself and when a
+  transfer finishes.
 - **Files already at the destination:** before a run the tool reads the newest 2000 messages of the destination chat
   (a bounded window, so a big chat costs at most 20 requests) and skips a source file that is already there: the same
   file unique id, or the same size and file name (a copy re-uploads a file, which gives it a new id). An album is

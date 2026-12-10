@@ -50,8 +50,10 @@ describe("texts", () => {
   it("has no unused keys", () => {
     const prefixes = [...code.matchAll(/\bt\(\s*`([a-z0-9_.]+\.)\$\{/g)].map((m) => m[1] ?? "");
     const errorPrefix = "error.";
-    // The activity events name their text key in the backend (tgferry-app's activity.rs); the UI shows it as sent.
-    const backend = readFileSync(join(root, "rust", "crates", "tgferry-app", "src", "activity.rs"), "utf8");
+    // The backend names some keys itself: the activity events (the UI shows them as sent) and the system notifications.
+    const backend = ["activity.rs", "app.rs", "waiting.rs"]
+      .map((f) => readFileSync(join(root, "rust", "crates", "tgferry-app", "src", f), "utf8"))
+      .join("\n");
     const unused = Object.keys(ua).filter(
       (k) =>
         !code.includes(`"${k}"`) &&
