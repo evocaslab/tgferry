@@ -298,6 +298,13 @@ impl App {
         ));
         self.set_connection(ConnectionState::Connected, None);
         if let Err(e) = self.launch(request) {
+            if let Some(waits) = e
+                .wait_seconds
+                .and_then(|seconds| self.wait_again(round, request, seconds))
+            {
+                self.note(op, activity::transfer_end(&waits));
+                return;
+            }
             self.note(op, Note::failed(ActivityKind::Transfer, &e));
             if let Ok(mut slot) = self.inner.transfer.lock()
                 && slot.round == round
@@ -348,8 +355,43 @@ impl App {
             }
             return Ok(slot.status.clone());
         }
+        let round = slot.round;
         drop(slot);
-        self.launch(&request)
+        self.launch(&request).or_else(|e| {
+            e.wait_seconds
+                .and_then(|seconds| self.wait_again(round, &request, seconds))
+                .ok_or(e)
+        })
+    }
+
+    /// Telegram asked to wait while a resume looked the chats up: count it down like any other wait. `None` when a
+    /// pause, a cancel or a new start came first.
+    fn wait_again(
+        &self,
+        round: u64,
+        request: &TransferRequest,
+        seconds: u32,
+    ) -> Option<TransferStatus> {
+        let mut slot = self.inner.transfer.lock().ok()?;
+        if slot.busy || slot.round != round {
+            return None;
+        }
+        let resume_at = ends_at(seconds);
+        let mut status = slot.status.clone();
+        status.state = TransferState::FloodWait;
+        status.wait_seconds = Some(seconds);
+        status.resume_at_ms = Some(resume_at);
+        status.message = None;
+        if request.continues() && Duration::from_secs(u64::from(seconds)) <= LONGEST {
+            self.arm(&mut slot, status);
+        } else {
+            self.keep(Some(request), &status, false);
+            slot.status = status;
+        }
+        let waits = slot.status.clone();
+        drop(slot);
+        self.set_connection(ConnectionState::Waiting, Some(resume_at));
+        Some(waits)
     }
 
     /// Stop: a running transfer after the current item, a waiting one at once. Resume continues it.

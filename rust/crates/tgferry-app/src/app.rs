@@ -68,11 +68,14 @@ fn files(e: &impl std::fmt::Display) -> ApiError {
 }
 
 fn telegram(e: &TransferError) -> ApiError {
-    let code = match e {
-        TransferError::FloodWait { .. } => ErrorCode::FloodWait,
-        _ => ErrorCode::Telegram,
+    let (code, wait_seconds) = match *e {
+        TransferError::FloodWait { seconds } => (ErrorCode::FloodWait, Some(seconds)),
+        _ => (ErrorCode::Telegram, None),
     };
-    ApiError::new(code, e.to_string())
+    ApiError {
+        wait_seconds,
+        ..ApiError::new(code, e.to_string())
+    }
 }
 
 fn plan_error(e: PlanError) -> ApiError {

@@ -165,6 +165,60 @@ fn after_a_restart_a_wait_that_is_over_goes_on_without_a_click() {
     assert!(!app.pending_file().exists());
 }
 
+/// A demo account whose next call, the lookup of the chats, asks to wait `seconds`.
+fn app_with_lookup_wait(dir: &std::path::Path, seconds: u32) -> App {
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        fake.script.push_back(TransferError::FloodWait { seconds });
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+#[test]
+fn a_wait_on_the_lookup_of_a_resume_is_counted_down_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seed = app(dir.path(), &[]);
+    let saved = Pending {
+        request: request(None),
+        status: TransferStatus {
+            resume_at_ms: Some(activity::now_ms() - 1),
+            ..flood_end(30)
+        },
+        auto: true,
+    };
+    pending::save(&seed.pending_file(), &saved);
+
+    let app = app_with_lookup_wait(dir.path(), 1);
+    app.wait_idle();
+    let end = status(&app);
+    assert_eq!(end.state, TransferState::Finished, "{:?}", end.message);
+}
+
+#[test]
+fn a_wait_on_the_lookup_of_a_clicked_resume_waits_for_the_user_when_continuing_is_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seed = app(dir.path(), &[]);
+    let saved = Pending {
+        request: request(Some(false)),
+        status: TransferStatus {
+            state: TransferState::Paused,
+            ..flood_end(30)
+        },
+        auto: false,
+    };
+    pending::save(&seed.pending_file(), &saved);
+
+    let app = app_with_lookup_wait(dir.path(), 600);
+    let waits = app.transfer_resume().expect("a wait is not an error");
+    assert_eq!(waits.state, TransferState::FloodWait);
+    assert_eq!(waits.wait_seconds, Some(600));
+    assert!(waits.resume_at_ms.is_some_and(|at| at > activity::now_ms()));
+}
+
 /// A demo account whose source holds several pages, each taking a moment.
 fn long_chat(dir: &std::path::Path) -> App {
     let factory: Factory = Box::new(move |_| {
