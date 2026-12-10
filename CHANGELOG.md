@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.28] - 2026-12-10
+
 ### Added
 
 - A system notification when a waiting transfer continues by itself and when a transfer finishes.
