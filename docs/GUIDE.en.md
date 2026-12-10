@@ -51,6 +51,8 @@ again, and switch off any VPN.
    contains the search text, and remembers where it stopped, so a stopped run goes on from there. "Start from the
    oldest message" ignores that memory (what is already moved is still skipped). The message and size limits do not
    work together with these two fields.
+   "Page size" (500 if empty) is the size of one part; the status shows the part. A message that cannot be copied is
+   listed as failed and tried again next time; a part that cannot be read stops the run, which goes on from there.
 5. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
    moved twice. While it runs you see the count done, each type's count, the speed over the last minute and the time
    left (a page-by-page run shows no time left: it does not know the total yet).

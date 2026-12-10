@@ -120,6 +120,9 @@ pub struct Progress {
     /// Messages per content type, in the order of [`ContentKind::ALL`]; not part of the JSON summary.
     #[serde(skip)]
     pub kinds: [Tally; ContentKind::ALL.len()],
+    /// The page being moved in a page-by-page run, from 1; 0 for a run planned as a whole.
+    #[serde(skip)]
+    pub chunk: usize,
     /// The newest item that failed for good: its first message id and the short reason (`expired`, `transient`,
     /// `restricted`, `unsupported`). The app shows it; not part of the JSON summary.
     #[serde(skip)]

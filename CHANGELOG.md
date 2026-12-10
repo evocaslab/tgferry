@@ -10,6 +10,8 @@ versioning: [SemVer](https://semver.org/).
 ### Added
 
 - A running transfer shows done and total for each content type and says when it is still reading.
+- A page-by-page transfer shows which part it is on and about how many there are.
+- After Telegram asks to wait, a page-by-page transfer takes a smaller next part.
 - The source and destination of the last transfer are selected again while they are among your recent chats.
 
 ### Changed

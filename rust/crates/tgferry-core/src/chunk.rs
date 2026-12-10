@@ -4,9 +4,11 @@
 //! One page of messages is in memory at a time (the plan of that page, then it is dropped); the state keeps ids only.
 //! The whole chat is never listed by this path: [`Account::messages_page`] asks for `page_size` matches after a cursor.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
-use crate::backoff::{self, Policy, Sleeper};
+use crate::backoff::{self, Policy, RetryNotice, RetryReason, Sleeper};
 use crate::dedupe::Dedupe;
 use crate::model::{ALBUM_MAX, ChatId, ChatInfo, ContentFilter, Message, MessageId};
 use crate::plan;
@@ -169,6 +171,27 @@ pub struct ChunkStats {
     pub max_resident: usize,
 }
 
+/// Passes the waits on and remembers whether Telegram asked for one.
+struct Floods<'a> {
+    inner: &'a mut dyn Sleeper,
+    seen: bool,
+}
+
+impl Sleeper for Floods<'_> {
+    fn sleep(&mut self, duration: Duration) {
+        self.inner.sleep(duration);
+    }
+
+    fn retrying(&mut self, notice: &RetryNotice) {
+        self.seen |= matches!(notice.reason, RetryReason::FloodWait { .. });
+        self.inner.retrying(notice);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.inner.cancelled()
+    }
+}
+
 /// A page cut for work: the messages to plan, and the cursor after them.
 struct Chunk {
     messages: Vec<Message>,
@@ -236,7 +259,8 @@ fn absorb(total: &mut Progress, part: &Progress) {
     total.forward_restricted |= part.forward_restricted;
 }
 
-/// Copy the matches of `job.query` page by page. After each page the cursor is saved, so a stop, a flood wait or a
+/// Copy the matches of `job.query` page by page. A page during which Telegram asked to wait is followed by one of half
+/// the size. After each page the cursor is saved, so a stop, a flood wait or a
 /// crash goes on from there and copies nothing twice. A page with a failed item does not move the cursor past itself:
 /// the next run reads it again (what is moved is skipped by the state) and retries the failure.
 ///
@@ -250,7 +274,8 @@ pub fn run(
     control: &Control,
     on_progress: &mut dyn FnMut(&Progress),
 ) -> Result<(Outcome, Progress, ChunkStats), ChunkError> {
-    let size = job.page_size.max(MIN_PAGE);
+    let full = job.page_size.max(MIN_PAGE);
+    let mut size = full;
     let key = job.query.key();
     let saved = store.load()?;
     let mut after = if job.restart {
@@ -261,6 +286,10 @@ pub fn run(
             .as_ref()
             .filter(|c| c.chat == job.source.id && c.query == key)
             .map(|c| c.after)
+    };
+    let sleeper = &mut Floods {
+        inner: sleeper,
+        seen: false,
     };
     let present: Present =
         match backoff::retry(&job.policy, sleeper, || present::read(account, job.to)) {
@@ -304,7 +333,8 @@ pub fn run(
                 known.insert(&m.unique_id);
             }
         }
-        let base = total;
+        let mut base = total;
+        base.chunk = stats.pages;
         let part_job = Job {
             plan: &plan,
             to: job.to,
@@ -319,6 +349,7 @@ pub fn run(
                 on_progress(&now);
             })?;
         absorb(&mut total, &part);
+        total.chunk = stats.pages;
         if outcome != Outcome::Finished {
             return Ok((outcome, total, stats));
         }
@@ -332,6 +363,11 @@ pub fn run(
             });
             store.save(&current)?;
         }
+        size = if std::mem::take(&mut sleeper.seen) {
+            (size / 2).max(MIN_PAGE)
+        } else {
+            full
+        };
         match chunk.next {
             Some(next) => after = Some(next),
             None => return Ok((Outcome::Finished, total, stats)),

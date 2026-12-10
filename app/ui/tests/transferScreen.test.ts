@@ -70,6 +70,8 @@ const running: TransferStatus = {
   reading: null,
   message: null,
   kinds: [],
+  chunk: null,
+  chunks: null,
 };
 const busy: ApiError = { code: "busy", message: "another call is in progress" };
 const source: ChatRow = {
@@ -667,6 +669,14 @@ describe("TransferScreen progress and remembered chats", () => {
     const wrapper = mount(TransferScreen);
     await flushPromises();
     expect(wrapper.findAll("li").map((li) => li.text())).toContain("transfer.kind_progress");
+    wrapper.unmount();
+  });
+
+  it("names the part of a page-by-page run", async () => {
+    transferStatus.mockResolvedValue({ ...running, chunk: 12, chunks: 75 });
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.text()).toContain("transfer.chunk_of");
     wrapper.unmount();
   });
 
