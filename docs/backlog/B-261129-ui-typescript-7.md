@@ -24,3 +24,8 @@ vue-tsc 3.3.14 is the newest release. Ignore the TypeScript major in Dependabot 
 
 **Done when.** `typescript` is on 7.x in `app/ui/package.json`, `pnpm peers check` is clean and `just q-check` passes
 with no rule or `tsconfig` strictness lowered.
+
+## Progress
+
+- 2026-12-10 (autopilot): rechecked the registry. TypeScript is 7.0.2; vue-tsc is now 3.4.1 (peer `>=5.0.0`; not tried
+  with 7 here); typescript-eslint 8.75.0 still requires `>=4.8.4 <6.1.0`. Still blocked on typescript-eslint.
