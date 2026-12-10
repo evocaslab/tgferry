@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 
 use crate::backoff::{Policy, RetryNotice, RetryReason, Sleeper, retry};
-use crate::model::{ChatId, MessageId};
+use crate::model::{ChatId, ContentKind, Message, MessageId};
 use crate::plan::{CopyPlan, Method, PlanEntry};
 use crate::resume::{Failure, ResumeStore, State, StoreError};
 use crate::traits::{Account, CallResult, TransferError};
@@ -70,6 +70,32 @@ impl Control {
     }
 }
 
+/// Messages of one content type: moved (now or earlier) and planned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Moved now or in an earlier run.
+    pub done: usize,
+    /// In the plan.
+    pub total: usize,
+}
+
+/// Count `items` into their types.
+fn tally(kinds: &mut [Tally; ContentKind::ALL.len()], items: &[Message], done: bool) {
+    for m in items {
+        let slot = ContentKind::ALL
+            .iter()
+            .zip(kinds.iter_mut())
+            .find(|(k, _)| **k == m.kind);
+        if let Some((_, t)) = slot {
+            if done {
+                t.done += 1;
+            } else {
+                t.total += 1;
+            }
+        }
+    }
+}
+
 /// Counters of one run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Progress {
@@ -91,6 +117,9 @@ pub struct Progress {
     pub bytes_done: u64,
     /// Bytes moved by this run (the base of the speed).
     pub bytes_run: u64,
+    /// Messages per content type, in the order of [`ContentKind::ALL`]; not part of the JSON summary.
+    #[serde(skip)]
+    pub kinds: [Tally; ContentKind::ALL.len()],
     /// The newest item that failed for good: its first message id and the short reason (`expired`, `transient`,
     /// `restricted`, `unsupported`). The app shows it; not part of the JSON summary.
     #[serde(skip)]
@@ -147,6 +176,18 @@ pub struct Job<'a> {
     pub save_every: usize,
 }
 
+/// The counters before the first item: what the plan holds.
+fn planned(plan: &CopyPlan) -> Progress {
+    let mut progress = Progress {
+        total: plan.entries.len(),
+        ..Progress::default()
+    };
+    for entry in &plan.entries {
+        tally(&mut progress.kinds, &entry.items, false);
+    }
+    progress
+}
+
 /// Run the plan.
 pub fn run(
     job: &Job<'_>,
@@ -166,10 +207,7 @@ pub fn run(
         }
         _ => state.destination = Some(job.to),
     }
-    let mut progress = Progress {
-        total: job.plan.entries.len(),
-        ..Progress::default()
-    };
+    let mut progress = planned(job.plan);
     let mut since_save = 0_usize;
 
     for entry in &job.plan.entries {
@@ -185,6 +223,7 @@ pub fn run(
         {
             progress.done += 1;
             progress.already += 1;
+            tally(&mut progress.kinds, &entry.items, true);
             progress.albums += usize::from(entry.is_album());
             progress.bytes_done += entry.bytes();
             on_progress(&progress);
@@ -213,6 +252,7 @@ pub fn run(
                     state.copied.insert(&m.unique_id);
                 }
                 progress.done += 1;
+                tally(&mut progress.kinds, &entry.items, true);
                 progress.albums += usize::from(entry.is_album());
                 progress.bytes_done += entry.bytes();
                 progress.bytes_run += entry.bytes();

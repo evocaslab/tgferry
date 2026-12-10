@@ -646,6 +646,19 @@ pub struct TransferStatus {
     pub reading: Option<u32>,
     /// English detail of a failure.
     pub message: Option<String>,
+    /// Messages done and planned per content type (empty before anything is planned).
+    pub kinds: Vec<KindProgress>,
+}
+
+/// How far one content type is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct KindProgress {
+    /// Content type.
+    pub kind: ContentType,
+    /// Messages moved, now or earlier.
+    pub done: u32,
+    /// Messages planned.
+    pub total: u32,
 }
 
 /// The folders of the app.

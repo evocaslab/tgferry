@@ -5,6 +5,15 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A running transfer shows done and total for each content type and says when it is still reading.
+- The source and destination of the last transfer are selected again while they are among your recent chats.
+
+### Changed
+
+- Speed and time left follow the last minute, not the whole run; a page-by-page run shows no time left.
+
 ## [0.2.24] - 2026-12-09
 
 ### Changed

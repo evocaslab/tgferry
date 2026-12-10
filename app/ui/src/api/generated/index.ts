@@ -26,6 +26,7 @@ export type { DeleteStatus } from "./DeleteStatus";
 export type { ErrorCode } from "./ErrorCode";
 export type { FoundBy } from "./FoundBy";
 export type { KindCount } from "./KindCount";
+export type { KindProgress } from "./KindProgress";
 export type { KindRow } from "./KindRow";
 export type { Lang } from "./Lang";
 export type { LangArg } from "./LangArg";

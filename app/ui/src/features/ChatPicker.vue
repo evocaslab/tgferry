@@ -25,6 +25,8 @@ const props = defineProps<{
   autofocus?: boolean;
   /** This picker chooses where to send: a deleted account (nothing can be sent to it) is shown but not picked. */
   destination?: boolean;
+  /** The chat picked last time: selected again if the first (recent) list holds it. */
+  remembered?: number | null;
 }>();
 const emit = defineEmits<{ "update:modelValue": [row: ChatRow | null] }>();
 
@@ -157,6 +159,15 @@ function rowText(c: ChatRow): string {
   const title = c.title || (c.deleted ? t("chats.deleted_title") : String(c.id));
   return c.username ? `${title} (@${c.username})` : title;
 }
+
+// Only the first answer counts, and only from the recent list: no extra request is made for a remembered chat.
+const stopRemembering = watch(result, (found) => {
+  if (!found) return;
+  void nextTick(() => stopRemembering());
+  if (props.modelValue !== null || query.value !== "") return;
+  const row = found.chats.find((c) => c.id === props.remembered && c.id !== props.exclude);
+  if (row && pickable(row)) emit("update:modelValue", row);
+});
 
 watch(query, (text) => {
   clearTimeout(timer);

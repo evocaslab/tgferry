@@ -226,6 +226,10 @@ fn absorb(total: &mut Progress, part: &Progress) {
     total.already += part.already;
     total.bytes_done += part.bytes_done;
     total.bytes_run += part.bytes_run;
+    for (sum, t) in total.kinds.iter_mut().zip(part.kinds) {
+        sum.done += t.done;
+        sum.total += t.total;
+    }
     if part.last_failure.is_some() {
         total.last_failure = part.last_failure;
     }

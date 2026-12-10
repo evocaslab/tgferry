@@ -37,11 +37,13 @@ use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
     ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
     ContentType, CountRequest, CountState, CountStatus, CredentialsInfo, CredentialsSave,
-    DeleteStatus, ErrorCode, FoundBy, KindCount, KindRow, LoginPhone, LoginSecret, LoginState,
-    PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage, ReportSaveRequest,
-    ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState, TransferStatus,
+    DeleteStatus, ErrorCode, FoundBy, KindCount, KindProgress, KindRow, LoginPhone, LoginSecret,
+    LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
+    ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
+    TransferStatus,
 };
 use crate::histories::Histories;
+use crate::rate::Meter;
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
 
 #[path = "deleting.rs"]
@@ -169,6 +171,7 @@ fn idle() -> TransferStatus {
         resume_at_ms: None,
         reading: None,
         message: None,
+        kinds: Vec::new(),
     }
 }
 
@@ -210,33 +213,8 @@ struct RunContext {
     skipped: u32,
     bytes_total: u64,
     started: Instant,
-}
-
-/// Bytes per second of this run and the seconds left. The bytes decide when they are known; items decide for a plan
-/// of text only.
-fn estimate(elapsed: Duration, p: &Progress, bytes_total: u64) -> (u64, Option<u32>) {
-    let secs = elapsed.as_secs_f64();
-    let moved = p.forwarded + p.reuploaded;
-    if secs < 0.5 || moved == 0 {
-        return (0, None);
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a display estimate: rounding is fine"
-    )]
-    {
-        let speed = (p.bytes_run as f64 / secs).round() as u64;
-        let left_bytes = bytes_total.saturating_sub(p.bytes_done);
-        let left_items = p.total.saturating_sub(p.done);
-        let eta = if speed > 0 && bytes_total > 0 {
-            left_bytes as f64 / speed as f64
-        } else {
-            left_items as f64 / (moved as f64 / secs)
-        };
-        (speed, Some(eta.round() as u32))
-    }
+    /// A page-by-page run: the total grows as it goes.
+    open_ended: bool,
 }
 
 /// What a report is built from, besides the saved state and the outcome.
@@ -247,7 +225,12 @@ struct Moved<'a> {
 }
 
 /// The status a finished engine run leaves.
-fn end_status(outcome: Outcome, progress: &Progress, ctx: &RunContext) -> TransferStatus {
+fn end_status(
+    outcome: Outcome,
+    progress: &Progress,
+    ctx: &RunContext,
+    meter: &mut Meter,
+) -> TransferStatus {
     let (state, wait_seconds) = match outcome {
         Outcome::Finished => (TransferState::Finished, None),
         Outcome::Interrupted => (TransferState::Paused, None),
@@ -255,13 +238,18 @@ fn end_status(outcome: Outcome, progress: &Progress, ctx: &RunContext) -> Transf
     };
     TransferStatus {
         wait_seconds,
-        ..from_progress(state, progress, ctx)
+        ..from_progress(state, progress, ctx, meter)
     }
 }
 
-fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> TransferStatus {
+fn from_progress(
+    state: TransferState,
+    p: &Progress,
+    ctx: &RunContext,
+    meter: &mut Meter,
+) -> TransferStatus {
     let elapsed = ctx.started.elapsed();
-    let (speed_bps, eta) = estimate(elapsed, p, ctx.bytes_total);
+    let (speed_bps, eta) = meter.estimate(elapsed, p, ctx.bytes_total, ctx.open_ended);
     TransferStatus {
         state,
         total: u32_of(p.total),
@@ -284,7 +272,22 @@ fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> Transf
         resume_at_ms: None,
         reading: None,
         message: None,
+        kinds: kind_progress(p),
     }
+}
+
+/// Messages done and planned per content type, for the types this run holds.
+fn kind_progress(p: &Progress) -> Vec<KindProgress> {
+    ContentKind::ALL
+        .into_iter()
+        .zip(p.kinds)
+        .filter(|(_, tally)| tally.total > 0)
+        .map(|(kind, tally)| KindProgress {
+            kind: ContentType::from(kind),
+            done: u32_of(tally.done),
+            total: u32_of(tally.total),
+        })
+        .collect()
 }
 
 fn state_of(step: LoginStep) -> LoginState {
@@ -1445,7 +1448,9 @@ impl App {
             skipped: u32_of(plan.skipped_duplicates + plan.skipped_expired + plan.skipped_present),
             bytes_total: plan.bytes,
             started: Instant::now(),
+            open_ended: false,
         };
+        let mut meter = Meter::new();
         self.set_status(TransferStatus {
             state: TransferState::Running,
             total: u32_of(plan.entries.len()),
@@ -1489,7 +1494,7 @@ impl App {
                     copy_told = true;
                     self.note(op, activity::copy_instead());
                 }
-                self.set_status(from_progress(TransferState::Running, p, &ctx));
+                self.set_status(from_progress(TransferState::Running, p, &ctx, &mut meter));
                 std::thread::sleep(delay);
             },
         )?;
@@ -1499,7 +1504,7 @@ impl App {
             started_at,
         };
         self.keep_report(&moved, &store.load()?, outcome);
-        Ok(end_status(outcome, &progress, &ctx))
+        Ok(end_status(outcome, &progress, &ctx, &mut meter))
     }
 
     /// Keep the report of the run that just ended, for "save report".
@@ -1564,7 +1569,9 @@ impl App {
             skipped: 0,
             bytes_total: 0,
             started: Instant::now(),
+            open_ended: true,
         };
+        let mut meter = Meter::new();
         self.set_status(TransferStatus {
             state: TransferState::Running,
             ..idle()
@@ -1584,7 +1591,7 @@ impl App {
                     copy_told = true;
                     self.note(op, activity::copy_instead());
                 }
-                self.set_status(from_progress(TransferState::Running, p, &ctx));
+                self.set_status(from_progress(TransferState::Running, p, &ctx, &mut meter));
                 std::thread::sleep(delay);
             },
         )
@@ -1597,6 +1604,7 @@ impl App {
             },
             &progress,
             &ctx,
+            &mut meter,
         );
         if let Outcome::FloodWait { seconds } = outcome {
             status.wait_seconds = Some(seconds);
@@ -1608,39 +1616,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn progress(done: usize, total: usize, run_items: usize, bytes_run: u64) -> Progress {
-        Progress {
-            total,
-            done,
-            forwarded: run_items,
-            bytes_done: bytes_run,
-            bytes_run,
-            ..Progress::default()
-        }
-    }
-
-    #[test]
-    fn no_speed_before_the_first_item_or_half_a_second() {
-        let p = progress(0, 10, 0, 0);
-        assert_eq!(estimate(Duration::from_secs(5), &p, 1000), (0, None));
-        let q = progress(1, 10, 1, 100);
-        assert_eq!(estimate(Duration::from_millis(100), &q, 1000), (0, None));
-    }
-
-    #[test]
-    fn the_eta_follows_the_bytes_when_the_plan_has_some() {
-        // 100 bytes in 2 s: 50 B/s; 900 bytes left: 18 s.
-        let p = progress(1, 10, 1, 100);
-        assert_eq!(estimate(Duration::from_secs(2), &p, 1000), (50, Some(18)));
-    }
-
-    #[test]
-    fn the_eta_follows_the_items_for_a_plan_of_text() {
-        // 2 items in 4 s: 0.5 items/s; 8 left: 16 s.
-        let p = progress(2, 10, 2, 0);
-        assert_eq!(estimate(Duration::from_secs(4), &p, 0), (0, Some(16)));
-    }
 
     #[test]
     fn a_start_checks_the_chats_as_they_are_now_not_as_the_picker_saw_them() {

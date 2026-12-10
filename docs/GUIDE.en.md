@@ -41,7 +41,8 @@ again, and switch off any VPN.
 
 1. Open the Transfer screen. Step 1: pick the chat to move FROM. Your recent chats show at once; to find another one,
    type a part of its title, an @username, a t.me link or an id, and wait a moment. Step 2: pick the chat to move TO
-   (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. The star at the end of a row pins that chat to the top of both lists.
+   (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. The star at the end of a row pins that chat to the top of both lists. The chats of the last transfer are picked
+   again by themselves while they are among your recent chats.
 2. Step 3: tick what to move: text, photos, videos, files and so on. Every type is ticked at first: untick what you do not need, or press "Clear all" (or "Select all"). The choice is
    remembered for next time.
 3. Look at the preview: how many messages will move. Nothing moves yet.
@@ -51,7 +52,8 @@ again, and switch off any VPN.
    oldest message" ignores that memory (what is already moved is still skipped). The message and size limits do not
    work together with these two fields.
 5. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
-   moved twice.
+   moved twice. While it runs you see the count done, each type's count, the speed over the last minute and the time
+   left (a page-by-page run shows no time left: it does not know the total yet).
 6. "Delete the moved messages from the source chat" is off by default. If you turn it on, the app asks you to confirm
    the count first. Deleting cannot be undone.
 
