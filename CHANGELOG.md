@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.27] - 2026-12-10
+
 ### Fixed
 
 - A flood wait while a resumed transfer looks the chats up is counted down again instead of stopping with an error.
