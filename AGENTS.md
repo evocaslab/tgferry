@@ -64,11 +64,3 @@ Conformance: dev-flow
   never a hand-written push to main; a weakened gate needs a `Gate-change:` line.
 - WIP is committed and pushed to the work branch too. An unlanded or WIP branch merges `origin/main` first, then
   continues, and lands only by the dev flow.
-
-## Tasks live in HQ
-
-This repo keeps no `docs/backlog/B-*.md` files: its tasks live in HQ's backlog (`backlog_repo.source = hub`,
-exported at `49cf1846179a7f73705555440dd06ececff1dc97`). Pick, claim, note, file and close them with the `hq` MCP (`backlog_next`,
-`backlog_file`, `backlog_done`) or `hq backlog`; the `no-backlog-files` hook refuses an item file. The old
-text of an item: `git show 49cf1846179a7f73705555440dd06ececff1dc97:docs/backlog/<id>.md`. Practice:
-[tasks-in-hq](https://github.com/evocaslab/hq/blob/main/practices/tasks-in-hq.md).
