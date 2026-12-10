@@ -57,11 +57,15 @@ use crate::model::{
     ChatId, ChatInfo, ChatKind, ContentKind, ContentStats, Message, MessageId, Reach, is_member,
 };
 use crate::overview::{self, ChatCounts, HistoryPage, Peek};
+use crate::pace::Intervals;
 use crate::session_store;
 use crate::telegram_map::{self, DocFacts, MediaClass};
 use crate::traits::{Account, CallResult, TransferError};
 
 mod search;
+
+/// Messages in one history request of the library.
+const HISTORY_PAGE: usize = 100;
 
 /// Telegram forwards at most this many messages in one call.
 const FORWARD_BATCH: usize = 100;
@@ -775,7 +779,13 @@ impl Account for MtprotoAccount {
         let read = self.runtime.block_on(async move {
             let mut history = client.iter_messages(peer).reverse(true);
             let mut read = Vec::new();
+            let mut seen = 0_usize;
             while let Some(m) = history.next().await.map_err(|e| map_error(&e))? {
+                // The library fetches 100 messages a request; a long history is read at one request a second.
+                seen += 1;
+                if seen.is_multiple_of(HISTORY_PAGE) {
+                    tokio::time::sleep(Intervals::default().history).await;
+                }
                 if m.action().is_some() {
                     continue;
                 }

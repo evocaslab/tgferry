@@ -10,7 +10,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use tgferry_core::model::{
     ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind, ContentStats, Message, MessageId, Role,
 };
 use tgferry_core::overview::{self, History};
+use tgferry_core::pace::{Intervals, Paced};
 use tgferry_core::paths::AppPaths;
 use tgferry_core::plan::{self, CopyPlan, Method, PlanError};
 use tgferry_core::present::{self, Present};
@@ -37,14 +38,18 @@ use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
     ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
     ContentType, CountRequest, CountState, CountStatus, CredentialsInfo, CredentialsSave,
-    DeleteStatus, ErrorCode, FoundBy, KindCount, KindProgress, KindRow, LoginPhone, LoginSecret,
-    LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
+    DeleteStatus, ErrorCode, FoundBy, KindCount, KindProgress, KindRow, Lang, LoginPhone,
+    LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
     ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
     TransferStatus,
 };
 use crate::histories::Histories;
 use crate::rate::Meter;
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
+use crate::texts;
+
+/// Shows a system notification: title, text.
+type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 #[path = "deleting.rs"]
 mod deleting;
@@ -120,6 +125,10 @@ struct Inner {
     paths: AppPaths,
     demo: bool,
     item_delay: Duration,
+    /// Spacing of the real client's calls; none for the fakes.
+    pace: Option<Intervals>,
+    /// Shows a system notification (the desktop shell sets it).
+    notifier: OnceLock<Notifier>,
     factory: Factory,
     /// `None` until first used, and while a transfer holds it.
     session: Mutex<Option<Box<dyn Session>>>,
@@ -509,7 +518,29 @@ impl App {
         } else {
             session::real_factory()
         };
-        Self::with_factory(paths, factory, demo, item_delay)
+        let mut app = Self::with_factory(paths, factory, demo, item_delay);
+        if !demo && let Some(inner) = Arc::get_mut(&mut app.inner) {
+            inner.pace = Some(Intervals::default());
+        }
+        app
+    }
+
+    /// Where system notifications go (title, text): a resume and a finished transfer. Set once, by the shell.
+    pub fn set_notifier(&self, notifier: impl Fn(&str, &str) + Send + Sync + 'static) {
+        // A second set is ignored: the first shell wins.
+        self.inner.notifier.get_or_init(|| Box::new(notifier));
+    }
+
+    /// Show the text of `key` as a system notification.
+    fn notify(&self, key: &str) {
+        if let Some(show) = self.inner.notifier.get() {
+            let english = config::load_config(&self.inner.paths.config_file())
+                .is_ok_and(|c| c.language == "en");
+            let table = texts::table(if english { Lang::En } else { Lang::Ua });
+            if let Some(text) = table.get(key) {
+                show("tgferry", text);
+            }
+        }
     }
 
     /// An app over a session factory of the caller (tests give it scripted fakes).
@@ -525,6 +556,8 @@ impl App {
                 paths,
                 demo,
                 item_delay,
+                pace: None,
+                notifier: OnceLock::new(),
                 factory,
                 session: Mutex::new(None),
                 login_state: Mutex::new(LoginState::LoggedOut),
@@ -1401,10 +1434,11 @@ impl App {
             ActivityPhase::Start,
             "activity.transfer.run",
         ));
-        let result = if request.paged() {
-            self.execute_paged(session.account(), request, op)
-        } else {
-            self.execute(session.account(), request, op)
+        let result = match self.inner.pace {
+            Some(intervals) => {
+                self.execute_either(&mut Paced::new(session.account(), intervals), request, op)
+            }
+            None => self.execute_either(session.account(), request, op),
         };
         let status = match result {
             Ok(s) => s,
@@ -1425,7 +1459,24 @@ impl App {
             kept.forget(request.from);
             kept.forget(request.to);
         }
+        let finished = status.state == TransferState::Finished;
         self.settle(op, status);
+        if finished {
+            self.notify("notify.finished");
+        }
+    }
+
+    fn execute_either(
+        &self,
+        account: &mut dyn Account,
+        request: &TransferRequest,
+        op: u64,
+    ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        if request.paged() {
+            self.execute_paged(account, request, op)
+        } else {
+            self.execute(account, request, op)
+        }
     }
 
     /// An item that failed since the last progress call becomes an activity event of its own.

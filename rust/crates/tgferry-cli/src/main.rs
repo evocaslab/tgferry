@@ -15,6 +15,7 @@ use tgferry_core::config::{Credentials, load_credentials, save_credentials};
 use tgferry_core::fake::{DemoLogin, FakeAccount};
 use tgferry_core::login::{Login, LoginStep};
 use tgferry_core::model::{ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind};
+use tgferry_core::pace::{Intervals, Paced};
 use tgferry_core::paths::AppPaths;
 use tgferry_core::plan::{self, Method};
 use tgferry_core::present;
@@ -410,7 +411,15 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
     let limits =
         plan::Limits::from_text(since.as_deref(), until.as_deref(), max_messages, max_bytes)
             .map_err(|e| CliError::Message(e.to_string()))?;
-    let mut account = open_account(demo, paths)?;
+    let mut opened = open_account(demo, paths)?;
+    // The fake account needs no spacing; the real one is paced so a long copy meets fewer flood waits.
+    let mut paced;
+    let account: &mut dyn Account = if demo {
+        &mut *opened
+    } else {
+        paced = Paced::new(&mut *opened, Intervals::default());
+        &mut paced
+    };
     let all = call(account.chats())?;
     if from == to {
         return Err(msg("source and destination are the same chat"));

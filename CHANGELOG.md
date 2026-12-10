@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A system notification when a waiting transfer continues by itself and when a transfer finishes.
+- The app and the command line space out history reads (1 s) and forwards or sends (3 s), and slow down further
+  after Telegram asks to wait.
+
 ## [0.2.27] - 2026-12-10
 
 ### Fixed

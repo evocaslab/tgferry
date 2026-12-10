@@ -95,6 +95,9 @@ fn waiting_note(key: &'static str, seconds: u32) -> Note {
     Note::new(ActivityKind::Transfer, ActivityPhase::Retry, key).args([seconds])
 }
 
+/// A shorter wait inside a run is not worth a system notification.
+const NOTIFY_AFTER: Duration = Duration::from_secs(30);
+
 /// Sleeps like the thread sleeper and tells the activity why it waits.
 pub(super) struct ActivitySleeper<'a> {
     app: &'a App,
@@ -125,7 +128,7 @@ impl Sleeper for ActivitySleeper<'_> {
             }
             std::thread::sleep(TICK.min(duration.saturating_sub(started.elapsed())));
         }
-        self.app.wait_over(self.op);
+        self.app.wait_over(self.op, duration);
     }
 
     fn retrying(&mut self, notice: &RetryNotice) {
@@ -182,8 +185,12 @@ impl App {
         self.keep(slot.request.as_ref(), &slot.status, true);
     }
 
-    /// The wait is over: the same call is made again.
-    fn wait_over(&self, op: u64) {
+    /// The wait is over: the same call is made again. A long one is also a system notification: the user has
+    /// likely looked away.
+    fn wait_over(&self, op: u64, waited: Duration) {
+        if waited >= NOTIFY_AFTER {
+            self.notify("notify.resumed");
+        }
         self.set_connection(ConnectionState::Connected, None);
         if let Ok(mut slot) = self.inner.transfer.lock()
             && slot.busy
@@ -297,7 +304,11 @@ impl App {
             "activity.wait.over",
         ));
         self.set_connection(ConnectionState::Connected, None);
-        if let Err(e) = self.launch(request) {
+        let launched = self.launch(request);
+        if launched.is_ok() {
+            self.notify("notify.resumed");
+        }
+        if let Err(e) = launched {
             if let Some(waits) = e
                 .wait_seconds
                 .and_then(|seconds| self.wait_again(round, request, seconds))
