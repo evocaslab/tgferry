@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.26] - 2026-12-10
+
+### Changed
+
+- backlog: recheck TypeScript 7 support (2c7f50a)
+- feat(transfer): page number, smaller page after a flood wait, 200k bounded-memory test (e9f508f)
+
 ## [0.2.25] - 2026-12-10
 
 ### Added
