@@ -3,5 +3,6 @@ kind: container
 name: "T4 nightly: just app-e2e (Playwright axe, keyboard, 200 % text), blocks nothing"
 parent: tgferry
 tech: "GitHub Actions"
+tags: [final]
 sources:
   - {kind: file, ref: .github/workflows/nightly.yml}
