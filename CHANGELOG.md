@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.25] - 2026-12-10
+
 ### Added
 
 - A running transfer shows done and total for each content type and says when it is still reading.
