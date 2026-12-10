@@ -39,6 +39,7 @@ import ChatOverviewCard from "./ChatOverviewCard.vue";
 import ChatPicker from "./ChatPicker.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
+import { lastChat, rememberChat } from "../lastChats";
 
 /** The report text for the copy button: the status as plain lines, plus version and commit. */
 async function reportText(): Promise<string> {
@@ -48,6 +49,7 @@ async function reportText(): Promise<string> {
 const fromLabel = computed(() => t("transfer.from"));
 const toLabel = computed(() => t("transfer.to"));
 const reportLabel = computed(() => t("copy.report"));
+const byKindLabel = computed(() => t("transfer.by_kind"));
 // Three steps: pick the source, pick the destination, then choose what to move (a dry-run preview before Start).
 const status = ref<TransferStatus | null>(null);
 const info = ref<PreviewInfo | null>(null);
@@ -58,6 +60,10 @@ const error = ref<ApiError | null>(null);
 const source = ref<ChatRow | null>(null);
 const target = ref<ChatRow | null>(null);
 const ticked = ref<ContentType[]>([]);
+const lastFrom = lastChat("from");
+const lastTo = lastChat("to");
+watch(source, (row) => rememberChat("from", row));
+watch(target, (row) => rememberChat("to", row));
 const copyWithoutLabel = ref(false);
 // Optional period (YYYY-MM-DD, as the date inputs give it); an empty field is open on that side.
 const since = ref("");
@@ -508,12 +514,12 @@ onBeforeUnmount(() => {
     <form class="card" @submit.prevent="start">
       <fieldset class="step">
         <legend>{{ t("transfer.step.from") }}</legend>
-        <ChatPicker id="from" v-model="source" :label="fromLabel" :exclude="to" :disabled="running" autofocus />
+        <ChatPicker id="from" v-model="source" :label="fromLabel" :exclude="to" :disabled="running" :remembered="lastFrom" autofocus />
         <ChatOverviewCard v-if="from !== null" :chat="from" />
       </fieldset>
       <fieldset v-if="source" class="step">
         <legend>{{ t("transfer.step.to") }}</legend>
-        <ChatPicker id="to" v-model="target" :label="toLabel" :exclude="from" :disabled="running" autofocus destination />
+        <ChatPicker id="to" v-model="target" :label="toLabel" :exclude="from" :disabled="running" :remembered="lastTo" autofocus destination />
         <p class="muted">{{ t("transfer.to.help") }}</p>
       </fieldset>
 
@@ -699,7 +705,7 @@ onBeforeUnmount(() => {
     <p v-if="waitText" class="card" role="timer">{{ waitText }}</p>
     <div v-if="status" class="card" role="status" :aria-busy="running">
       <p>
-        <strong>{{ t(`transfer.state.${status.state}`) }}</strong>
+        <strong>{{ t(status.reading === null ? `transfer.state.${status.state}` : "transfer.phase.reading") }}</strong>
       </p>
       <!-- While the source is read the total is not known: the bar moves without a value, next to the count. -->
       <template v-if="status.reading !== null">
@@ -710,6 +716,11 @@ onBeforeUnmount(() => {
         <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
         <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
       </template>
+      <ul v-if="status.kinds.length > 0" class="muted" :aria-label="byKindLabel">
+        <li v-for="k in status.kinds" :key="k.kind">
+          {{ t("transfer.kind_progress", t(`content.${k.kind}`), k.done, k.total) }}
+        </li>
+      </ul>
       <p class="muted">
         {{ t("transfer.forwarded", status.forwarded) }}, {{ t("transfer.reuploaded", status.reuploaded) }},
         {{ t("transfer.failed", status.failed) }}

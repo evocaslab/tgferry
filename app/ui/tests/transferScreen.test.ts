@@ -69,6 +69,7 @@ const running: TransferStatus = {
   resume_at_ms: null,
   reading: null,
   message: null,
+  kinds: [],
 };
 const busy: ApiError = { code: "busy", message: "another call is in progress" };
 const source: ChatRow = {
@@ -652,5 +653,39 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.find('[role="alert"]').text()).toContain("error.internal");
     w.unmount();
+  });
+});
+
+describe("TransferScreen progress and remembered chats", () => {
+  afterEach(() => localStorage.clear());
+
+  it("shows each type's done and total", async () => {
+    transferStatus.mockResolvedValue({
+      ...running,
+      kinds: [{ kind: "photo", done: 3, total: 10 }],
+    });
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.findAll("li").map((li) => li.text())).toContain("transfer.kind_progress");
+    wrapper.unmount();
+  });
+
+  it("says it is reading while the source is read", async () => {
+    transferStatus.mockResolvedValue({ ...running, reading: 100 });
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.text()).toContain("transfer.phase.reading");
+    wrapper.unmount();
+  });
+
+  it("selects the last source again when the recent list holds it", async () => {
+    transferStatus.mockResolvedValue({ ...running, state: "idle" });
+    localStorage.setItem("tgferry.last_from", "1");
+    recent.chats = [source];
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.findAllComponents(ChatPicker)[0]?.props("modelValue")).toEqual(source);
+    recent.chats = [];
+    wrapper.unmount();
   });
 });

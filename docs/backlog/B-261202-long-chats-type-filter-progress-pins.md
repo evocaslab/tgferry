@@ -1,6 +1,7 @@
 ---
 id: B-261202-long-chats-type-filter-progress-pins
-status: todo
+status: blocked
+blocked_by: "evocaslab/tgferry#9"
 requested: 2026-12-02
 request: R-2612021044-2437
 area: app
@@ -73,6 +74,12 @@ mark for chats and the last selection saved; an "About"; maybe other optimisatio
 - 2026-12-03 (autopilot, R-2612030112-021f): step 8 in part landed: About shows licence, source address, the
   not-affiliated line and a bug-report "copy details" button (test `about.test.ts`). Open in step 8: an "open folder"
   button (needs a shell/opener permission the window does not have; the paths stay copyable) and the guide line.
+
+- 2026-12-10 (autopilot): landed: reading phase label, per-type done/total, speed and time left over the last minute
+  (`rate.rs`), last source and destination selected again. All types stay ticked by default (R-2612061721, replaces the
+  "none ticked" of step 1). Left, waiting on the maintainer: a real long-chat run (evocaslab/tgferry#9), which
+  also decides whether the per-kind server-side read (step 2) is still needed next to the paged copy; the "open folder"
+  button of step 8.
 
 ## Not in scope
 
