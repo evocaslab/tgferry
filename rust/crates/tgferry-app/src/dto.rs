@@ -72,6 +72,10 @@ pub struct ApiError {
     pub code: ErrorCode,
     /// English detail, shown as "details". Never contains a secret.
     pub message: String,
+    /// The seconds Telegram asked to wait, for a resume to count them down; never sent to the UI.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub wait_seconds: Option<u32>,
 }
 
 impl ApiError {
@@ -81,6 +85,7 @@ impl ApiError {
         Self {
             code,
             message: message.into(),
+            wait_seconds: None,
         }
     }
 }
