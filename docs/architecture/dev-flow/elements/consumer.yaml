@@ -1,3 +1,4 @@
 id: consumer
 kind: external-system
+tags: [final]
 name: "User (downloads the archive from the GitHub release)"

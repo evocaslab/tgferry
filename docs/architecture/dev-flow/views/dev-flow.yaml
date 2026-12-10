@@ -1,0 +1,6 @@
+id: dev-flow
+title: "Commit to release: tiers T0 to T4"
+include: ["kind = person", "kind = container", "kind = external-system"]
+style: flow
+direction: LR
+legend: true
