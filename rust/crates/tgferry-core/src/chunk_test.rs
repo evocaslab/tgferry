@@ -122,14 +122,15 @@ fn a_page_says_where_the_next_one_starts() {
 
 #[test]
 fn a_big_chat_is_copied_page_by_page_in_bounded_memory() {
-    let mut a = account(100_000);
+    let mut a = account(200_000);
     let mut store = MemoryStore::default();
     let (outcome, progress, stats) = go(&mut a, &everything(), 500, &mut store, &Control::new());
     assert_eq!(outcome, Outcome::Finished);
-    assert_eq!(progress.done, 100_000);
-    assert_eq!(forwarded(&a).len(), 100_000);
+    assert_eq!(progress.done, 200_000);
+    assert_eq!(progress.chunk, 400);
+    assert_eq!(forwarded(&a).len(), 200_000);
     assert!(stats.max_resident <= 500, "held {}", stats.max_resident);
-    assert_eq!(stats.pages, 200);
+    assert_eq!(stats.pages, 400);
     // The source was only asked for pages, never listed whole.
     assert_eq!(a.calls.history, 0);
 }
@@ -297,4 +298,37 @@ fn a_page_flood_wait_above_the_cap_pauses_the_run_and_keeps_the_cursor() {
     assert_eq!(outcome, Outcome::FloodWait { seconds: 7200 });
     assert_eq!(store.state.cursor, Some(saved));
     assert_eq!(forwarded(&a), Vec::<MessageId>::new());
+}
+
+#[test]
+fn a_flood_wait_halves_the_next_page_only() {
+    let mut a = account(200);
+    a.search_script = [TransferError::FloodWait { seconds: 30 }].into();
+    let (outcome, progress, stats) = go(
+        &mut a,
+        &everything(),
+        100,
+        &mut MemoryStore::default(),
+        &Control::new(),
+    );
+    assert_eq!(outcome, Outcome::Finished);
+    assert_eq!(progress.done, 200);
+    // 100, then 50, then the full size again for the last 50: without the wait there are two pages.
+    assert_eq!(stats.pages, 3);
+}
+
+#[test]
+fn a_page_whose_messages_all_fail_does_not_stop_the_run() {
+    let mut a = account(3 * MIN_PAGE);
+    a.unforwardable = a.messages[&SRC]
+        .iter()
+        .take(MIN_PAGE)
+        .map(|m| m.id)
+        .collect();
+    let mut store = MemoryStore::default();
+    let (outcome, progress, _) = go(&mut a, &everything(), MIN_PAGE, &mut store, &Control::new());
+    assert_eq!(outcome, Outcome::Finished);
+    assert_eq!((progress.failed, progress.done), (MIN_PAGE, 2 * MIN_PAGE));
+    // The cursor stays before the failed page, so the next run tries it again.
+    assert_eq!(store.state.cursor, None);
 }

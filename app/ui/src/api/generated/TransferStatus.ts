@@ -77,4 +77,12 @@ message: string | null,
 /**
  * Messages done and planned per content type (empty before anything is planned).
  */
-kinds: Array<KindProgress>, };
+kinds: Array<KindProgress>,
+/**
+ * The page being moved in a page-by-page run, from 1.
+ */
+chunk: number | null,
+/**
+ * About how many pages that run has; `None` when the chat's counters cannot tell.
+ */
+chunks: number | null, };

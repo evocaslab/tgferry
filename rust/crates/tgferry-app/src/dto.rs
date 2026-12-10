@@ -648,6 +648,10 @@ pub struct TransferStatus {
     pub message: Option<String>,
     /// Messages done and planned per content type (empty before anything is planned).
     pub kinds: Vec<KindProgress>,
+    /// The page being moved in a page-by-page run, from 1.
+    pub chunk: Option<u32>,
+    /// About how many pages that run has; `None` when the chat's counters cannot tell.
+    pub chunks: Option<u32>,
 }
 
 /// How far one content type is.

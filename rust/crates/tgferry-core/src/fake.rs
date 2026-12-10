@@ -152,6 +152,8 @@ pub struct FakeAccount {
     pub flood_after: Option<(usize, u32)>,
     /// Failures handed out by the next [`Account::messages_page`] calls only.
     pub search_script: VecDeque<TransferError>,
+    /// Forwarding any of these messages fails: it cannot be copied.
+    pub unforwardable: BTreeSet<MessageId>,
     /// Sends the account accepted.
     pub sent: Vec<Sent>,
     /// Chats whose forward is refused (as `restrict saving content` does).
@@ -466,6 +468,9 @@ impl Account for FakeAccount {
 
     fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
         self.scripted()?;
+        if messages.iter().any(|m| self.unforwardable.contains(m)) {
+            return Err(TransferError::Unsupported("poll".into()));
+        }
         if self.forward_refused.contains(&from) {
             return Err(TransferError::ForwardRestricted);
         }

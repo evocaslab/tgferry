@@ -716,6 +716,13 @@ onBeforeUnmount(() => {
         <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
         <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
       </template>
+      <p v-if="status.chunk !== null" class="muted">
+        {{
+          status.chunks === null
+            ? t("transfer.chunk", status.chunk)
+            : t("transfer.chunk_of", status.chunk, status.chunks)
+        }}
+      </p>
       <ul v-if="status.kinds.length > 0" class="muted" :aria-label="byKindLabel">
         <li v-for="k in status.kinds" :key="k.kind">
           {{ t("transfer.kind_progress", t(`content.${k.kind}`), k.done, k.total) }}

@@ -100,6 +100,8 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         reading: null,
         message: null,
         kinds: [],
+        chunk: null,
+        chunks: null,
         ...over,
       });
       // The transfer the status poll answers with: idle, or one waiting 52 minutes until a button changes it.

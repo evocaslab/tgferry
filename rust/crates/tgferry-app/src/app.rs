@@ -172,6 +172,8 @@ fn idle() -> TransferStatus {
         reading: None,
         message: None,
         kinds: Vec::new(),
+        chunk: None,
+        chunks: None,
     }
 }
 
@@ -215,6 +217,8 @@ struct RunContext {
     started: Instant,
     /// A page-by-page run: the total grows as it goes.
     open_ended: bool,
+    /// About how many pages the run has, from the chat's counters; `None` when they cannot tell.
+    chunks: Option<u32>,
 }
 
 /// What a report is built from, besides the saved state and the outcome.
@@ -273,7 +277,30 @@ fn from_progress(
         reading: None,
         message: None,
         kinds: kind_progress(p),
+        chunk: (p.chunk > 0).then(|| u32_of(p.chunk)),
+        chunks: ctx.chunks.map(|n| n.max(u32_of(p.chunk))),
     }
+}
+
+/// About how many pages a page-by-page run of `query` takes. The counters know kinds only, so a date range or a search
+/// text gives no estimate, and neither does a failed count.
+fn about_pages(
+    account: &mut dyn Account,
+    chat: ChatId,
+    query: &chunk::Query,
+    page_size: usize,
+) -> Option<u32> {
+    if query.since.is_some() || query.until.is_some() || query.text.is_some() {
+        return None;
+    }
+    let counts = account.chat_counts(chat).ok()?;
+    let picked: u64 = ContentKind::ALL
+        .into_iter()
+        .filter(|k| query.filter.allows(*k))
+        .map(|k| counts.get(k))
+        .sum();
+    let page = u64::try_from(page_size.max(chunk::MIN_PAGE)).unwrap_or(u64::MAX);
+    u32::try_from(picked.div_ceil(page).max(1)).ok()
 }
 
 /// Messages done and planned per content type, for the types this run holds.
@@ -1449,6 +1476,7 @@ impl App {
             bytes_total: plan.bytes,
             started: Instant::now(),
             open_ended: false,
+            chunks: None,
         };
         let mut meter = Meter::new();
         self.set_status(TransferStatus {
@@ -1570,6 +1598,7 @@ impl App {
             bytes_total: 0,
             started: Instant::now(),
             open_ended: true,
+            chunks: about_pages(account, pair.from.id, &query, job.page_size),
         };
         let mut meter = Meter::new();
         self.set_status(TransferStatus {
