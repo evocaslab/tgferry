@@ -50,3 +50,12 @@ repos:
         entry: just app-check
         files: '^app/ui/(src|tests)/|^app/ui/(package\.json|pnpm-lock\.yaml|tsconfig\.json|eslint\.config\.js|vite\.config\.ts)$|^assets/i18n/'
         pass_filenames: false
+- repo: local
+  hooks:
+    - id: no-backlog-files
+      # Items live in the backlog hub: no docs/backlog item file in a commit.
+      name: no backlog item files
+      entry: tierline backlog-files
+      language: python
+      additional_dependencies: ["evocaslab-tierline==0.2.0"]
+      files: ^docs/backlog/B-[^/]*\.md$
