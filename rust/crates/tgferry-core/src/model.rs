@@ -296,7 +296,8 @@ pub struct Message {
     /// When the message was sent (Unix seconds); 0 when unknown.
     #[serde(default)]
     pub date: i64,
-    /// The caption of a media message (Telegram keeps an album's caption on one message of the group).
+    /// The text of a plain message, or the caption of a media message (Telegram keeps an album's caption on one
+    /// message of the group).
     #[serde(default)]
     pub caption: Option<String>,
     /// The file name of a document (`None` for a photo and for a message without a file). A copy that re-uploads a

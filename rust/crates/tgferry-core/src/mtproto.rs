@@ -287,7 +287,7 @@ fn describe_parts(chat: ChatId, m: Parts<'_>) -> (Message, CopyInfo) {
         expired,
         grouped_id: m.grouped_id,
         date: m.date,
-        caption: (!m.text.is_empty() && class.is_some()).then(|| m.text.to_owned()),
+        caption: (!m.text.is_empty()).then(|| m.text.to_owned()),
         file_name: info.name.clone(),
     };
     (message, info)
@@ -1261,6 +1261,28 @@ mod tests {
             map_login_error(&rpc(400, "PHONE_CODE_INVALID", None)),
             TransferError::Fatal("PHONE_CODE_INVALID".to_owned())
         );
+    }
+
+    #[test]
+    fn a_search_finds_the_text_of_a_message_without_media() {
+        let (message, _) = describe_parts(
+            2,
+            Parts {
+                id: 5,
+                text: "Holiday in Lviv",
+                entities: None,
+                media: None,
+                grouped_id: None,
+                date: 60,
+            },
+        );
+        let query = crate::chunk::Query {
+            text: Some("holiday".to_owned()),
+            ..crate::chunk::Query::of_kinds(crate::model::ContentFilter::only([
+                crate::model::ContentKind::Text,
+            ]))
+        };
+        assert!(query.matches(&message));
     }
 
     #[test]
