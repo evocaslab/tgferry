@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.31] - 2026-12-13
+
 ### Added
 
 - The command line says what it is doing, on stderr: each step of `copy`, each page of a paged copy and its dry run,
