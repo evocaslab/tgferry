@@ -287,3 +287,21 @@ fn reading_a_long_chat_shows_a_growing_count_and_can_be_paused() {
     assert_eq!(paused.state, TransferState::Paused);
     assert_eq!((paused.done, paused.reading), (0, None));
 }
+
+#[test]
+fn repeated_waits_are_counted_and_warn_but_the_transfer_goes_on() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[1, 1, 1]);
+    app.transfer_start(&request(None)).expect("start");
+    let done = until(&app, TransferState::Finished);
+    assert_eq!((done.waits_last_hour, done.at_risk), (3, true));
+    let events = app
+        .activity(crate::dto::ActivitySince { since: 0 })
+        .expect("activity")
+        .events;
+    let told = |text: &str| events.iter().filter(|e| e.text == text).count();
+    assert_eq!(
+        (told("activity.wait.count"), told("activity.wait.risk")),
+        (2, 1)
+    );
+}

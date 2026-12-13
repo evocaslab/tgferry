@@ -661,6 +661,10 @@ pub struct TransferStatus {
     pub chunk: Option<u32>,
     /// About how many pages that run has; `None` when the chat's counters cannot tell.
     pub chunks: Option<u32>,
+    /// Waits Telegram asked for in the last hour.
+    pub waits_last_hour: u32,
+    /// Those waits are repeated or long enough to warn that the account is at risk.
+    pub at_risk: bool,
 }
 
 /// How far one content type is.

@@ -29,6 +29,7 @@ pub mod telegram_map;
 pub mod traits;
 pub mod transfer;
 pub mod version;
+pub mod waits;
 
 #[cfg(feature = "mtproto")]
 pub mod mtproto;

@@ -112,7 +112,7 @@ channels or "Saved Messages" and a new group), and read each result before the n
 
 Known limits: a file is held in memory while it is copied; a GIF or sticker re-sent as a copy arrives as a plain file;
 polls, locations and contacts cannot be re-sent as copies (reported as failed, not retried); secret chats are never
-listed. A `FLOOD_WAIT` pauses the run and tells you how long; run it again later.
+listed. After a `FLOOD_WAIT` the run counts the wait down and continues by itself.
 
 ## For developers: keys, limits, command line
 
@@ -142,12 +142,17 @@ technical details live here.
   dialog plugin), hence the name field.
 - **Limits:** protected chats refuse forwarding, so each message is downloaded and re-sent as a copy (slower, uses
   traffic); secret chats are device-bound and cannot be moved; expired media is skipped and counted as failed;
-  `FLOOD_WAIT` (Telegram rate limit) is waited out, and a very long wait stops the run for a later resume; duplicates
+  `FLOOD_WAIT` (Telegram rate limit) is waited out (up to 24 h; the window can be told not to, with "Continue by
+  itself"); duplicates
   (same Telegram unique id) are copied once.
 - **Pacing:** with the real client the app and the command line leave 1 s between history pages and 3 s between
   forwards or sends (`tgferry-core/src/pace.rs`). A `FLOOD_WAIT` doubles that interval (at most 60 s); every 20
   successes in a row take a fifth off, never below the start. Telegram publishes no limits for user accounts, so these
   numbers are a judgement, not a promise. The demo account is not paced.
+- **Wait warnings:** every wait is shown and logged with its length and the number of waits in the last hour. At 3 in
+  an hour, or one over 15 minutes, the window and the command line warn that the account is at risk. Nothing stops by
+  itself. Both limits are a judgement, not Telegram's numbers. The recent waits are kept in `waits.json` in the data
+  folder, so the next run still counts them.
 - **Notifications:** the window shows a system notification when a waiting transfer continues by itself and when a
   transfer finishes.
 - **Files already at the destination:** before a run the tool reads the newest 2000 messages of the destination chat

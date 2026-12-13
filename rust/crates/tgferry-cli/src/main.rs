@@ -3,12 +3,12 @@
 //! `--demo` runs on an in-memory fake account (no network, no login), which is how the commands are tried out.
 #![expect(clippy::print_stdout, reason = "a command line tool prints its result")]
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use tgferry_core::backoff::{Policy, ThreadSleeper};
+use tgferry_core::backoff::{self, Sleeper};
 use tgferry_core::chunk;
 #[cfg(any(feature = "mtproto", test))]
 use tgferry_core::config::{Credentials, load_credentials, save_credentials};
@@ -21,8 +21,13 @@ use tgferry_core::plan::{self, Method};
 use tgferry_core::present;
 use tgferry_core::report::{self, ReportFormat};
 use tgferry_core::resume::{FileStore, ResumeStore};
-use tgferry_core::traits::Account;
+use tgferry_core::traits::{Account, CallResult};
 use tgferry_core::transfer::{self, Control, Job, Outcome};
+use tgferry_core::waits::WaitLog;
+
+#[path = "countdown.rs"]
+mod countdown;
+use countdown::{Countdown, continuing};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -387,6 +392,20 @@ fn print_chats(out: &mut dyn Write, chats: &[ChatInfo]) -> std::io::Result<()> {
     writeln!(out, "total messages: {total}")
 }
 
+/// The source chat, once both ends are known and may be moved.
+fn movable(all: &[ChatInfo], from: ChatId, to: ChatId) -> Result<&ChatInfo, CliError> {
+    let find = |id: ChatId| {
+        all.iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| CliError::Message(format!("unknown chat {id}")))
+    };
+    let (source, destination) = (find(from)?, find(to)?);
+    if source.kind == ChatKind::Secret || destination.kind == ChatKind::Secret {
+        return Err(msg("secret chats cannot be moved"));
+    }
+    Ok(source)
+}
+
 /// `copy`: plan and move, or the paged copy of a big chat.
 fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result<(), CliError> {
     let CopyArgs {
@@ -420,19 +439,20 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
         paced = Paced::new(&mut *opened, Intervals::default());
         &mut paced
     };
-    let all = call(account.chats())?;
+    let mut errors = std::io::stderr();
+    let live = errors.is_terminal();
+    let mut pause = std::thread::sleep;
+    let mut sleeper = Countdown::new(
+        &mut errors,
+        live,
+        WaitLog::load(WaitLog::file(paths, demo)),
+        &mut pause,
+    );
+    let all = waited(&mut sleeper, || account.chats())?;
     if from == to {
         return Err(msg("source and destination are the same chat"));
     }
-    let find = |id: ChatId| {
-        all.iter()
-            .find(|c| c.id == id)
-            .ok_or_else(|| CliError::Message(format!("unknown chat {id}")))
-    };
-    let (source, destination) = (find(from)?, find(to)?);
-    if source.kind == ChatKind::Secret || destination.kind == ChatKind::Secret {
-        return Err(msg("secret chats cannot be moved"));
-    }
+    let source = movable(&all, from, to)?;
     let filter = if kinds.is_empty() {
         ContentFilter::all()
     } else {
@@ -453,16 +473,16 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
             query: &query,
             page_size: page_size.unwrap_or(chunk::DEFAULT_PAGE),
             copy_without_label,
-            policy: Policy::default(),
+            policy: continuing(),
             restart,
         };
-        return paged(out, &job, &mut *account, &mut store, dry_run);
+        return paged(out, &job, &mut *account, &mut store, &mut sleeper, dry_run);
     }
-    let messages = call(account.messages_of(from, &filter))?;
+    let messages = waited(&mut sleeper, || account.messages_of(from, &filter))?;
     let known = store.load().map_err(transfer::RunError::from)?.copied;
     // The newest part of the destination: a file already there (an interrupted earlier run, or put by hand)
     // is not sent again.
-    let present = call(present::read(&mut *account, to))?;
+    let present = waited(&mut sleeper, || present::read(&mut *account, to))?;
     let plan = plan::build_skipping(
         source,
         &messages,
@@ -482,7 +502,23 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
         }
         return Ok(());
     }
-    execute(out, &plan, to, &mut *account, &mut store, report.as_ref())
+    execute(
+        out,
+        &plan,
+        to,
+        &mut *account,
+        &mut store,
+        &mut sleeper,
+        report.as_ref(),
+    )
+}
+
+/// One reading call, with Telegram's waits counted down and repeated.
+fn waited<T>(
+    sleeper: &mut dyn Sleeper,
+    call_again: impl FnMut() -> CallResult<T>,
+) -> Result<T, CliError> {
+    call(backoff::retry(&continuing(), sleeper, call_again))
 }
 
 fn run(
@@ -532,6 +568,7 @@ fn paged(
     job: &chunk::ChunkJob<'_>,
     account: &mut dyn Account,
     store: &mut FileStore,
+    sleeper: &mut dyn Sleeper,
     dry_run: bool,
 ) -> Result<(), CliError> {
     let chunk_error = |e: chunk::ChunkError| match e {
@@ -539,7 +576,7 @@ fn paged(
         other => CliError::Message(other.to_string()),
     };
     if dry_run {
-        let found = chunk::survey(job, account, store, &mut ThreadSleeper).map_err(chunk_error)?;
+        let found = chunk::survey(job, account, store, sleeper).map_err(chunk_error)?;
         writeln!(
             out,
             "plan: {} messages ({} albums) ({} bytes) in {} pages of up to {}; skipped: {} duplicates, {} expired, {} at the destination",
@@ -554,15 +591,9 @@ fn paged(
         )?;
         return Ok(());
     }
-    let (outcome, progress, stats) = chunk::run(
-        job,
-        account,
-        store,
-        &mut ThreadSleeper,
-        &Control::new(),
-        &mut |_| {},
-    )
-    .map_err(chunk_error)?;
+    let (outcome, progress, stats) =
+        chunk::run(job, account, store, sleeper, &Control::new(), &mut |_| {})
+            .map_err(chunk_error)?;
     let label = match outcome {
         Outcome::Finished => "finished".to_owned(),
         Outcome::Interrupted => "stopped".to_owned(),
@@ -627,23 +658,18 @@ fn execute(
     to: ChatId,
     account: &mut dyn Account,
     store: &mut FileStore,
+    sleeper: &mut dyn Sleeper,
     report: Option<&(PathBuf, ReportFormat)>,
 ) -> Result<(), CliError> {
     let started = unix_now();
     let job = Job {
         plan,
         to,
-        policy: Policy::default(),
+        policy: continuing(),
         save_every: 25,
     };
-    let (outcome, progress) = transfer::run(
-        &job,
-        account,
-        store,
-        &mut ThreadSleeper,
-        &Control::new(),
-        &mut |_| {},
-    )?;
+    let (outcome, progress) =
+        transfer::run(&job, account, store, sleeper, &Control::new(), &mut |_| {})?;
     let label = match outcome {
         Outcome::Finished => "finished".to_owned(),
         Outcome::Interrupted => "stopped".to_owned(),
