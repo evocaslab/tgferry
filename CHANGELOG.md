@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.32] - 2026-12-13
+
+### Changed
+
+- deps: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650) (7c11095)
+
 ## [0.2.31] - 2026-12-13
 
 ### Added
