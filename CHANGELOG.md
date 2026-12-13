@@ -5,6 +5,9 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The transfer screen and report show each reason a message was left out, with its own count.
 ### Fixed
 
 - A text search also finds plain text messages, not only media captions.
