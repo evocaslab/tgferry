@@ -10,7 +10,7 @@ needs:
      level: required, why: builds and tests the Rust workspace, check: command, fix: install rustup (https://rustup.rs)}
   - {kind: tool, name: prek, contexts: [develop, ci], level: required, why: runs the hooks of q-hooks,
      check: command, fix: just setup-hooks}
-  - {kind: tool, name: uv, contexts: [develop, ci], level: required, why: runs scripts/needs.py, check: command,
+  - {kind: tool, name: uv, contexts: [develop, ci], level: required, why: runs the needs app, check: command,
      fix: install uv (https://docs.astral.sh/uv/getting-started/installation/)}
   - {kind: tool, name: pnpm, pinned_by: app/ui/pnpm-lock.yaml, contexts: [develop, test, ci, release], part: app,
      level: required, why: "installs and checks the app's UI (q-check runs app-check)", check: command,

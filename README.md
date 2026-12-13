@@ -191,7 +191,7 @@ The name and the logo are not licensed.
 | `just` (tool) | develop, test, ci, release | required | every command is a recipe |
 | `cargo` (tool) | develop, test, ci, release | required | builds and tests the Rust workspace |
 | `prek` (tool) | develop, ci | required | runs the hooks of q-hooks |
-| `uv` (tool) | develop, ci | required | runs scripts/needs.py |
+| `uv` (tool) | develop, ci | required | runs the needs app |
 | `pnpm` (tool) | develop, test, ci, release (app) | required | installs and checks the app's UI (q-check runs app-check) |
 | `build-essential,pkg-config,libwebkit2gtk-4.1-dev,libgtk-3-dev,libayatana-appindicator3-dev,librsvg2-dev,libssl-dev,libxdo-dev,libdbus-1-dev,patchelf,xdg-utils` (package) | ci, release (app-shell) [linux] | optional | only the Tauri shell links WebKitGTK; the core, the CLI and the UI checks do not |
 | `cargo-nextest` (tool) | develop, test | optional | faster test runner |

@@ -34,7 +34,6 @@ a change of that rule.
 | Transfer, login, guide and chat screens | domain screens; the shared fields and lists need Vuetify |
 | `logging.rs` | daily files with a 7 day limit; `keel::telemetry` writes to the terminal or journal only |
 | `paths.rs`, `session_store.rs`, `backoff.rs` and the other core modules | no twin |
-| `scripts/needs.py` | a vendored copy, kept in step by `just practices-sync` |
 
 Not used: `auth` (no web login), `anchor` (no database), `svgward` (no SVG from users).
 
