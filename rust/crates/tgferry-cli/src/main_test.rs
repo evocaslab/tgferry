@@ -34,11 +34,13 @@ fn run_with(
     let cli = Cli::try_parse_from(std::iter::once("tgferry-cli").chain(args.iter().copied()))
         .expect("args");
     let mut out = Vec::new();
+    let mut err = Vec::new();
     let r = run(
         cli,
         &AppPaths::under(root),
         &mut Script::new(answers),
         &mut out,
+        &Screen::new(&mut err, false, &Instant::now),
     );
     (r, String::from_utf8(out).expect("utf8"))
 }
@@ -394,6 +396,149 @@ fn without_demo_the_build_says_what_to_do() {
         text.contains("--demo") || text.contains("tgferry-cli login"),
         "{text}"
     );
+}
+
+/// What a command said on a plain (not terminal) stderr, on a fake account of the test's own. Every look at the
+/// clock is ten seconds after the last, so no count is held back; waits are not slept.
+fn said_on(account: &mut FakeAccount, args: &[&str]) -> (String, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let mut all = vec!["tgferry-cli"];
+    all.extend_from_slice(args);
+    let copying = args.first() == Some(&"copy");
+    if copying {
+        all.extend_from_slice(&["--state-file", state.to_str().expect("path")]);
+    }
+    let cli = Cli::try_parse_from(all).expect("args");
+    let ticks = std::cell::Cell::new(0_u64);
+    let start = Instant::now();
+    let now = || {
+        ticks.set(ticks.get() + 10);
+        start + std::time::Duration::from_secs(ticks.get())
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let screen = Screen::new(&mut err, false, &now);
+    let mut pause = |_: std::time::Duration| {};
+    let mut sleeper = Countdown::new(&screen, WaitLog::default(), &mut pause);
+    match cli.command {
+        Command::List { json, counts, .. } => {
+            list_on(account, json, counts, &mut out, &mut sleeper, &screen)
+        }
+        Command::Copy(args) => copy_on(
+            account,
+            *args,
+            &AppPaths::under(dir.path()),
+            &mut out,
+            &mut sleeper,
+            &screen,
+        ),
+        _ => panic!("list or copy"),
+    }
+    .expect("run");
+    (
+        String::from_utf8(out).expect("utf8"),
+        String::from_utf8(err).expect("utf8"),
+    )
+}
+
+/// A source chat (7) of `count` photos and an empty destination (8).
+fn big_account(count: usize) -> FakeAccount {
+    let mut account = FakeAccount::default();
+    account.add_chat(7, "Big", ChatKind::Group, false, count);
+    account.add_chat(8, "Empty", ChatKind::Group, false, 0);
+    account
+}
+
+/// The lines of `said` hold `expected` in this order.
+fn in_order(said: &str, expected: &[&str]) {
+    let mut lines = said.lines();
+    for part in expected {
+        assert!(lines.any(|l| l.contains(part)), "no {part:?} in:\n{said}");
+    }
+}
+
+#[test]
+fn a_copy_names_each_step_and_counts_while_reading_and_moving() {
+    let mut account = big_account(250);
+    account.flood_after = Some((3, 90));
+    let (out, said) = said_on(&mut account, &["copy", "--from", "7", "--to", "8"]);
+    in_order(
+        &said,
+        &[
+            "listing the chats",
+            "2 chats listed",
+            "reading the source history",
+            "100 messages read",
+            "200 messages read",
+            "source read: 250 messages, 250 of the chosen types",
+            "reading the destination",
+            "moving 250 units",
+            "3/250 units done",
+            "Telegram asked to wait 90 s",
+            "continuing in 1:31",
+            "Telegram's wait is over",
+            "250/250 units done, 0 failed",
+        ],
+    );
+    assert!(
+        out.starts_with("plan: 250 messages") && out.contains("finished: 250/250 done"),
+        "{out}"
+    );
+    assert!(!out.contains("reading") && !out.contains("wait"), "{out}");
+}
+
+#[test]
+fn a_paged_copy_and_its_dry_run_say_each_page_and_a_wait() {
+    let args = ["copy", "--from", "7", "--to", "8", "--page-size", "100"];
+    let mut account = big_account(250);
+    account
+        .search_script
+        .push_back(tgferry_core::traits::TransferError::FloodWait { seconds: 30 });
+    let (out, said) = said_on(&mut account, &[&args[..], &["--dry-run"]].concat());
+    in_order(
+        &said,
+        &[
+            "reading the destination",
+            "reading page 1",
+            "Telegram asked to wait 30 s",
+            "page 1: 100 messages match (100 so far)",
+            "reading page 3",
+            "page 3: 50 messages match (250 so far)",
+        ],
+    );
+    assert!(out.starts_with("plan: 250 messages"), "{out}");
+
+    let (out, said) = said_on(&mut big_account(250), &args);
+    in_order(
+        &said,
+        &[
+            "reading page 1",
+            "page 1: 100 messages match (100 so far)",
+            "page 1: 1/100 units done so far",
+            "reading page 2",
+            "page 2: 101/200 units done so far",
+            "page 3: 250/250 units done so far",
+        ],
+    );
+    assert!(out.contains("finished: 250 done"), "{out}");
+}
+
+#[test]
+fn list_counts_says_each_chat_and_keeps_stdout() {
+    let (out, said) = said_on(&mut big_account(250), &["list", "--counts"]);
+    in_order(
+        &said,
+        &[
+            "2 chats listed",
+            "counting chat 1/2: Big",
+            "100 messages read",
+            "200 messages read",
+            "counting chat 2/2: Empty",
+            "2 chats counted",
+        ],
+    );
+    assert!(out.contains("total messages: 250"), "{out}");
+    assert!(!out.contains("counting"), "{out}");
 }
 
 #[test]
