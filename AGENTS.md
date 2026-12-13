@@ -28,8 +28,8 @@ Best practices live in HQ `practices/` (index: `~/dev/hq/practices/README.md`); 
   `ActivityEvent` (`activity.rs`; text keys in `assets/i18n`, ids and counts only, never secrets or message text) and
   shown by the status bar and the activity panel. A new command adds its line in `activity::for_command`.
 - Builds are portable archives for Linux and Windows (`scripts/app-bundle.sh`, workflow `app`); unsigned.
-- `needs.yaml` lists what the repo needs by context; `scripts/needs.py` is vendored from HQ (`just practices-vendor`), the
-  README "Needs" table is generated (`scripts/needs.py render`).
+- `needs.yaml` lists what the repo needs by context; `needs` is an installed app (`evocaslab-needs`, pinned where the hooks call it), the
+  README "Needs" table is generated (`needs render`).
 - Name and mark: `tgferry`, lower-case, from `brand/brand.yaml` and `docs/brand.md`; never "Telegram" as the app's
   name, never the Telegram logo or paper plane (it is a third-party tool, not affiliated with Telegram).
 - Recipes follow HQ `practices/just-task-runner.md`: `<prefix>-<action>`, a `[group]` and a one-line comment each.
