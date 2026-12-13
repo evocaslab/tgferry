@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.30] - 2026-12-13
+
 ### Added
 
 - The command line counts a Telegram wait down and continues by itself (waits up to 24 h), where it stopped before at
