@@ -38,6 +38,11 @@ app-window *args: app-build
 app-bundle:
     scripts/app-bundle.sh
 
+# A release bump by hand: the gate first, then `app-release-bump` (no commit, tag or push; CI does those).
+[group('app')]
+release *args: q-check
+    scripts/app-release.sh bump {{ args }}
+
 # Bump the version (patch; --minor, --major, --dry-run) and CHANGELOG; CI runs it after a green push to main.
 [group('app')]
 app-release-bump *args:
