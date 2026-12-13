@@ -5,6 +5,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A text search also finds plain text messages, not only media captions.
+
 ## [0.2.28] - 2026-12-10
 
 ### Added
