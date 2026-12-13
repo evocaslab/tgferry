@@ -74,6 +74,8 @@ const running: TransferStatus = {
   kinds: [],
   chunk: null,
   chunks: null,
+  waits_last_hour: 0,
+  at_risk: false,
 };
 const busy: ApiError = { code: "busy", message: "another call is in progress" };
 const source: ChatRow = {
@@ -115,6 +117,22 @@ function typingField(): HTMLInputElement {
   field.focus();
   return field;
 }
+
+describe("TransferScreen waits", () => {
+  it("shows the count of waits, and a warning once the account is at risk", async () => {
+    transferStatus.mockResolvedValue({ ...running, state: "waiting", waits_last_hour: 1 });
+    const calm = mount(TransferScreen);
+    await flushPromises();
+    expect(calm.text()).toContain("transfer.waits_last_hour");
+    expect(calm.text()).not.toContain("transfer.at_risk");
+    calm.unmount();
+    transferStatus.mockResolvedValue({ ...running, state: "waiting", waits_last_hour: 3, at_risk: true });
+    const risky = mount(TransferScreen);
+    await flushPromises();
+    expect(risky.get("[role=alert]").text()).toContain("transfer.at_risk");
+    risky.unmount();
+  });
+});
 
 describe("TransferScreen errors", () => {
   beforeEach(() => {

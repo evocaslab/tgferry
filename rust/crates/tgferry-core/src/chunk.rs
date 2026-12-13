@@ -190,6 +190,10 @@ impl Sleeper for Floods<'_> {
     fn cancelled(&self) -> bool {
         self.inner.cancelled()
     }
+
+    fn flooded(&mut self, seconds: u32) {
+        self.inner.flooded(seconds);
+    }
 }
 
 /// A page cut for work: the messages to plan, and the cursor after them.

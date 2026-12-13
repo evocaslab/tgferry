@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use tgferry_core::backoff::{self, Policy, RetryNotice, RetryReason, Sleeper};
+use tgferry_core::backoff::{self, LONGEST_WAIT, Policy, RetryNotice, RetryReason, Sleeper};
 use tgferry_core::model::{ChatId, ContentFilter, Message};
 use tgferry_core::overview;
 use tgferry_core::present::{self, Present};
@@ -24,15 +24,17 @@ use crate::pending::{self, Pending};
 
 /// How often a wait looks for a pause or a cancel.
 const TICK: Duration = Duration::from_millis(100);
-/// The longest wait sat out by itself; a longer one is shown and left to the user.
-const LONGEST: Duration = Duration::from_hours(24);
 /// With "continue by itself" off, only waits this short are sat out.
 const SHORT: Duration = Duration::from_mins(1);
 
 /// The retry rules of a transfer.
 pub(super) fn policy_of(request: &TransferRequest) -> Policy {
     Policy {
-        max_flood_wait: if request.continues() { LONGEST } else { SHORT },
+        max_flood_wait: if request.continues() {
+            LONGEST_WAIT
+        } else {
+            SHORT
+        },
         ..Policy::default()
     }
 }
@@ -144,9 +146,46 @@ impl Sleeper for ActivitySleeper<'_> {
     fn cancelled(&self) -> bool {
         self.app.inner.control.stop_requested()
     }
+
+    fn flooded(&mut self, seconds: u32) {
+        self.app.flood_seen(Some(self.op), seconds);
+    }
 }
 
 impl App {
+    /// Count a wait Telegram asked for and say so: how long, how many in the last hour, and whether that is a risk.
+    pub(super) fn flood_seen(&self, op: Option<u64>, seconds: u32) {
+        let Ok(recent) = self
+            .inner
+            .waits
+            .lock()
+            .map(|mut log| log.record(seconds, activity::now_ms()))
+        else {
+            return;
+        };
+        let key = if recent.at_risk {
+            "activity.wait.risk"
+        } else {
+            "activity.wait.count"
+        };
+        let note = Note::new(ActivityKind::Transfer, ActivityPhase::Retry, key)
+            .args([seconds, recent.count]);
+        match op {
+            Some(op) => self.note(op, note),
+            None => self.single(note),
+        }
+    }
+
+    /// The status with the waits of the last hour, as they are now.
+    pub(super) fn with_waits(&self, mut status: TransferStatus) -> TransferStatus {
+        if let Ok(log) = self.inner.waits.lock() {
+            let recent = log.recent(activity::now_ms());
+            status.waits_last_hour = recent.count;
+            status.at_risk = recent.at_risk;
+        }
+        status
+    }
+
     fn pending_file(&self) -> PathBuf {
         let mode = if self.inner.demo { "demo" } else { "real" };
         self.inner.paths.data.join(format!("waiting-{mode}.json"))
@@ -247,7 +286,7 @@ impl App {
         let request = slot.request.clone();
         let auto = !stopped
             && request.as_ref().is_some_and(TransferRequest::continues)
-            && Duration::from_secs(u64::from(seconds)) <= LONGEST;
+            && Duration::from_secs(u64::from(seconds)) <= LONGEST_WAIT;
         if stopped {
             status.state = TransferState::Paused;
         } else if auto {
@@ -311,7 +350,7 @@ impl App {
         if let Err(e) = launched {
             if let Some(waits) = e
                 .wait_seconds
-                .and_then(|seconds| self.wait_again(round, request, seconds))
+                .and_then(|seconds| self.wait_again(round, request, seconds, op))
             {
                 self.note(op, activity::transfer_end(&waits));
                 return;
@@ -364,15 +403,26 @@ impl App {
                 let status = slot.status.clone();
                 self.arm(&mut slot, status);
             }
-            return Ok(slot.status.clone());
+            let status = slot.status.clone();
+            drop(slot);
+            return Ok(self.with_waits(status));
         }
         let round = slot.round;
         drop(slot);
-        self.launch(&request).or_else(|e| {
-            e.wait_seconds
-                .and_then(|seconds| self.wait_again(round, &request, seconds))
-                .ok_or(e)
-        })
+        self.launch(&request)
+            .or_else(|e| {
+                e.wait_seconds
+                    .and_then(|seconds| {
+                        let op = self.begin(Note::new(
+                            ActivityKind::Transfer,
+                            ActivityPhase::Progress,
+                            "activity.wait.resume",
+                        ));
+                        self.wait_again(round, &request, seconds, op)
+                    })
+                    .ok_or(e)
+            })
+            .map(|status| self.with_waits(status))
     }
 
     /// Telegram asked to wait while a resume looked the chats up: count it down like any other wait. `None` when a
@@ -382,7 +432,9 @@ impl App {
         round: u64,
         request: &TransferRequest,
         seconds: u32,
+        op: u64,
     ) -> Option<TransferStatus> {
+        self.flood_seen(Some(op), seconds);
         let mut slot = self.inner.transfer.lock().ok()?;
         if slot.busy || slot.round != round {
             return None;
@@ -393,7 +445,7 @@ impl App {
         status.wait_seconds = Some(seconds);
         status.resume_at_ms = Some(resume_at);
         status.message = None;
-        if request.continues() && Duration::from_secs(u64::from(seconds)) <= LONGEST {
+        if request.continues() && Duration::from_secs(u64::from(seconds)) <= LONGEST_WAIT {
             self.arm(&mut slot, status);
         } else {
             self.keep(Some(request), &status, false);
@@ -415,7 +467,9 @@ impl App {
             slot.status.state = TransferState::Paused;
             self.keep(slot.request.as_ref(), &slot.status, false);
         }
-        Ok(slot.status.clone())
+        let status = slot.status.clone();
+        drop(slot);
+        Ok(self.with_waits(status))
     }
 
     /// Give the transfer up: nothing goes on by itself. The record of what was moved stays, so a later start of the
@@ -433,7 +487,9 @@ impl App {
             self.forget_waiting();
             self.set_connection(ConnectionState::Connected, None);
         }
-        Ok(slot.status.clone())
+        let status = slot.status.clone();
+        drop(slot);
+        Ok(self.with_waits(status))
     }
 }
 

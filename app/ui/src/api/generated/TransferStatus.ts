@@ -93,4 +93,12 @@ chunk: number | null,
 /**
  * About how many pages that run has; `None` when the chat's counters cannot tell.
  */
-chunks: number | null, };
+chunks: number | null,
+/**
+ * Waits Telegram asked for in the last hour.
+ */
+waits_last_hour: number,
+/**
+ * Those waits are repeated or long enough to warn that the account is at risk.
+ */
+at_risk: boolean, };

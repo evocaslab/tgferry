@@ -52,6 +52,10 @@ impl Sleeper for Stoppable<'_> {
         }
     }
 
+    fn flooded(&mut self, seconds: u32) {
+        self.app.flood_seen(None, seconds);
+    }
+
     fn cancelled(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }

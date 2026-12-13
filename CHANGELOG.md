@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The command line counts a Telegram wait down and continues by itself (waits up to 24 h), where it stopped before at
+  a wait over 15 minutes.
+- The app, the command line and the log say how long Telegram asked to wait and how many times in the last hour. At 3
+  waits within an hour, or one over 15 minutes, a warning says the account is at risk. Nothing stops because of it.
+
 ## [0.2.29] - 2026-12-13
 
 ### Changed

@@ -156,6 +156,8 @@ fn status(state: TransferState) -> TransferStatus {
         kinds: Vec::new(),
         chunk: None,
         chunks: None,
+        waits_last_hour: 0,
+        at_risk: false,
     }
 }
 
