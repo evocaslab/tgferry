@@ -5,6 +5,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The transfer screen and report show each reason a message was left out, with its own count.
+
 ## [0.2.28] - 2026-12-10
 
 ### Added

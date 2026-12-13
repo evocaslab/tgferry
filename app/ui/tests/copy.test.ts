@@ -130,14 +130,18 @@ describe("error details", () => {
       forwarded: 4,
       reuploaded: 5,
       failed: 1,
-      skipped: 2,
+      skipped_repeated: 2,
+      skipped_expired: 0,
+      skipped_present: 3,
       already_done: 0,
       message: "call me on +380501234567",
     } as unknown as TransferStatus;
     const text = buildReport(status, (k, ...a) => [k, ...a].join(" "), build);
     expect(text).toContain("transfer.state.finished");
     expect(text).toContain("transfer.progress 9 10");
-    expect(text).toContain("transfer.skipped 2");
+    expect(text).toContain("transfer.skipped_repeated 2");
+    expect(text).toContain("transfer.skipped_present 3");
+    expect(text).not.toContain("transfer.skipped_expired");
     expect(text).toContain("0.1.0 (abc1234)");
     expect(text).not.toContain("380501234567");
   });

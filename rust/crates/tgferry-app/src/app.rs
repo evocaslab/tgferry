@@ -172,7 +172,9 @@ fn idle() -> TransferStatus {
         forwarded: 0,
         reuploaded: 0,
         failed: 0,
-        skipped: 0,
+        skipped_repeated: 0,
+        skipped_expired: 0,
+        skipped_present: 0,
         already_done: 0,
         bytes_done: 0,
         bytes_total: 0,
@@ -221,10 +223,26 @@ fn unix_now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
+/// What the plan left out, by reason.
+#[derive(Debug, Clone, Copy, Default)]
+struct Skipped {
+    repeated: u32,
+    expired: u32,
+    present: u32,
+}
+
+impl Skipped {
+    const fn total(self) -> u32 {
+        self.repeated
+            .saturating_add(self.expired)
+            .saturating_add(self.present)
+    }
+}
+
 /// What a run knows besides the counters, for the speed and the left-out count.
 #[derive(Debug, Clone, Copy)]
 struct RunContext {
-    skipped: u32,
+    skipped: Skipped,
     bytes_total: u64,
     started: Instant,
     /// A page-by-page run: the total grows as it goes.
@@ -273,7 +291,9 @@ fn from_progress(
         forwarded: u32_of(p.forwarded),
         reuploaded: u32_of(p.reuploaded),
         failed: u32_of(p.failed),
-        skipped: ctx.skipped,
+        skipped_repeated: ctx.skipped.repeated,
+        skipped_expired: ctx.skipped.expired,
+        skipped_present: ctx.skipped.present,
         already_done: u32_of(p.already),
         bytes_done: p.bytes_done,
         bytes_total: ctx.bytes_total,
@@ -1526,7 +1546,11 @@ impl App {
             &present,
         )?;
         let ctx = RunContext {
-            skipped: u32_of(plan.skipped_duplicates + plan.skipped_expired + plan.skipped_present),
+            skipped: Skipped {
+                repeated: u32_of(plan.skipped_duplicates),
+                expired: u32_of(plan.skipped_expired),
+                present: u32_of(plan.skipped_present),
+            },
             bytes_total: plan.bytes,
             started: Instant::now(),
             open_ended: false,
@@ -1536,7 +1560,9 @@ impl App {
         self.set_status(TransferStatus {
             state: TransferState::Running,
             total: u32_of(plan.entries.len()),
-            skipped: ctx.skipped,
+            skipped_repeated: ctx.skipped.repeated,
+            skipped_expired: ctx.skipped.expired,
+            skipped_present: ctx.skipped.present,
             bytes_total: ctx.bytes_total,
             ..idle()
         });
@@ -1558,7 +1584,7 @@ impl App {
                 ActivityPhase::Progress,
                 "activity.transfer.planned",
             )
-            .args([u32_of(plan.entries.len()), ctx.skipped]),
+            .args([u32_of(plan.entries.len()), ctx.skipped.total()]),
         );
         let delay = self.inner.item_delay;
         let started_at = unix_now();
@@ -1648,7 +1674,7 @@ impl App {
                 .state_file(&self.state_name(request.from, request.to)),
         );
         let ctx = RunContext {
-            skipped: 0,
+            skipped: Skipped::default(),
             bytes_total: 0,
             started: Instant::now(),
             open_ended: true,

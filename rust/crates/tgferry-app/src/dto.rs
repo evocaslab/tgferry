@@ -629,8 +629,12 @@ pub struct TransferStatus {
     pub reuploaded: u32,
     /// Failed for good.
     pub failed: u32,
-    /// Left out of the plan: the file expired, or the same file was already planned or moved.
-    pub skipped: u32,
+    /// Left out of the plan: the same file was already planned from the source.
+    pub skipped_repeated: u32,
+    /// Left out of the plan: the file expired.
+    pub skipped_expired: u32,
+    /// Left out of the plan: the destination already has it.
+    pub skipped_present: u32,
     /// Items an earlier run had already moved.
     pub already_done: u32,
     /// Bytes of the items handled so far (all runs).

@@ -58,6 +58,19 @@ export function buildAboutDetails(info: {
   ].join("\n");
 }
 
+/** What the plan left out: one line for each reason that has a count. */
+export function skippedLines(
+  status: TransferStatus,
+  t: (key: string, ...args: (string | number)[]) => string,
+): string[] {
+  const reasons = [
+    ["transfer.skipped_repeated", status.skipped_repeated],
+    ["transfer.skipped_expired", status.skipped_expired],
+    ["transfer.skipped_present", status.skipped_present],
+  ] as const;
+  return reasons.filter(([, count]) => count > 0).map(([key, count]) => t(key, count));
+}
+
 /** The final report of a transfer as plain text, in the language of `t`. */
 export function buildReport(
   status: TransferStatus,
@@ -69,7 +82,7 @@ export function buildReport(
     t("transfer.progress", status.done, status.total),
     `${t("transfer.forwarded", status.forwarded)}, ${t("transfer.reuploaded", status.reuploaded)}, ${t("transfer.failed", status.failed)}`,
   ];
-  if (status.skipped > 0) lines.push(t("transfer.skipped", status.skipped));
+  lines.push(...skippedLines(status, t));
   if (status.already_done > 0) lines.push(t("transfer.already", status.already_done));
   if (status.message) lines.push(scrub(status.message));
   if (build) lines.push(`${build.version} (${build.commit})`);
