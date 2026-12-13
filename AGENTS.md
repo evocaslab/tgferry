@@ -53,7 +53,7 @@ Conformance: dev-flow
 
 - Environments: none (no server, no stage; a rule-4 criterion would need a real Telegram account, which the maintainer
   tests by hand on the `mtproto` feature). Promotion is a tag: the job `auto-release` (green push to main that changed
-  the app since the last `v*` tag; `scripts/app-release.sh bump`, `just app-release-bump` locally) commits
+  the app since the last `v*` tag; `scripts/app-release.sh bump`; by hand `just release`, which runs the gate first) commits
   `Release X.Y.Z`, tags `vX.Y.Z` and starts the tag run; the job `release` publishes the Linux and Windows archives
   with a `.sha256` each. The smoke is the archive build (`bundle-linux`, `just app-bundle-docker`); there is no
   separate smoke recipe. Rollback: the previous tag's archive.
