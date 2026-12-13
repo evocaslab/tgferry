@@ -32,7 +32,7 @@ import {
   transferStatus,
 } from "../api/queries";
 import { loadBuildInfo } from "../buildInfo";
-import { buildReport } from "../copyDetails";
+import { buildReport, skippedLines } from "../copyDetails";
 import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 import ChatOverviewCard from "./ChatOverviewCard.vue";
@@ -749,7 +749,7 @@ onBeforeUnmount(() => {
         </template>
       </p>
       <p v-if="status.elapsed_seconds > 0" class="muted">{{ t("transfer.elapsed", clock(status.elapsed_seconds)) }}</p>
-      <p v-if="status.skipped > 0" class="muted">{{ t("transfer.skipped", status.skipped) }}</p>
+      <p v-for="line in skippedLines(status, t)" :key="line" class="muted">{{ line }}</p>
       <p v-if="status.already_done > 0" class="muted">{{ t("transfer.already", status.already_done) }}</p>
       <p v-if="status.message" class="muted">{{ status.message }}</p>
       <p v-if="status.state !== 'idle'">

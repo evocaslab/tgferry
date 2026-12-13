@@ -265,6 +265,48 @@ fn count_until_done(app: &App) -> Vec<Value> {
 }
 
 #[test]
+fn the_status_counts_each_reason_a_message_is_left_out_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let factory: crate::session::Factory = Box::new(move |_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        for (id, title, messages) in [(20, "Source", 7), (21, "Destination", 1)] {
+            fake.add_chat(
+                id,
+                title,
+                tgferry_core::model::ChatKind::Group,
+                false,
+                messages,
+            );
+        }
+        let there = fake.messages[&21][0].unique_id.clone();
+        if let Some(source) = fake.messages.get_mut(&20) {
+            // Two repeats of the first file, three expired ones, one the destination has.
+            let first = source[0].unique_id.clone();
+            source[1].unique_id.clone_from(&first);
+            source[2].unique_id = first;
+            for message in &mut source[3..6] {
+                message.expired = true;
+            }
+            source[6].unique_id = there;
+        }
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    log_in(&app);
+    start(&app, 20, 21, &ALL);
+    app.wait_idle();
+    let s = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (
+            field(&s, "skipped_repeated"),
+            field(&s, "skipped_expired"),
+            field(&s, "skipped_present")
+        ),
+        (json!(2), json!(3), json!(1))
+    );
+}
+
+#[test]
 fn count_all_runs_in_the_background_and_a_counted_chat_is_not_read_again() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (app, reads) = long_chat_app(dir.path(), 100_000, Duration::from_millis(1));
@@ -721,7 +763,7 @@ fn logging_out_and_in_again_works_and_the_status_carries_progress_numbers() {
     let s = call(&app, "transfer_status", Value::Null);
     assert_eq!(s["state"], "finished");
     assert_eq!(
-        (field(&s, "skipped"), field(&s, "already_done")),
+        (field(&s, "skipped_repeated"), field(&s, "already_done")),
         (json!(0), json!(0))
     );
     assert_eq!(field(&s, "bytes_done"), field(&s, "bytes_total"));

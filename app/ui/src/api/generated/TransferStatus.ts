@@ -31,9 +31,17 @@ reuploaded: number,
  */
 failed: number,
 /**
- * Left out of the plan: the file expired, or the same file was already planned or moved.
+ * Left out of the plan: the same file was already planned from the source.
  */
-skipped: number,
+skipped_repeated: number,
+/**
+ * Left out of the plan: the file expired.
+ */
+skipped_expired: number,
+/**
+ * Left out of the plan: the destination already has it.
+ */
+skipped_present: number,
 /**
  * Items an earlier run had already moved.
  */
