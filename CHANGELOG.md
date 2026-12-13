@@ -5,6 +5,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The command line says what it is doing, on stderr: each step of `copy`, each page of a paged copy and its dry run,
+  each chat of `list --counts`, growing counts while reading and moving, and a retry after a temporary failure.
+  Stdout is unchanged. A pipe or a file gets plain lines, at most one count every 5 seconds.
+
+### Changed
+
+- `list --counts` and `copy` without `--page-size` read histories page by page: a failed or flood-limited page is
+  retried alone, and `list` now waits a Telegram wait out instead of stopping with an error.
+
 ## [0.2.30] - 2026-12-13
 
 ### Added

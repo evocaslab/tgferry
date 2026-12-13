@@ -171,6 +171,27 @@ pub struct ChunkStats {
     pub max_resident: usize,
 }
 
+/// What a page-by-page walk is doing, told to a watcher so a long run is not silent.
+#[derive(Debug, Clone, Copy)]
+pub enum Event<'a> {
+    /// The newest messages of the destination are about to be read.
+    Destination,
+    /// Page `page` (from 1) is about to be read.
+    Reading {
+        /// The page.
+        page: usize,
+    },
+    /// Page `page` was read and holds `messages` matches.
+    Read {
+        /// The page.
+        page: usize,
+        /// Matches in it.
+        messages: usize,
+    },
+    /// An item was handled: the counters of the whole run so far.
+    Progress(&'a Progress),
+}
+
 /// Passes the waits on and remembers whether Telegram asked for one.
 struct Floods<'a> {
     inner: &'a mut dyn Sleeper,
@@ -263,6 +284,23 @@ fn absorb(total: &mut Progress, part: &Progress) {
     total.forward_restricted |= part.forward_restricted;
 }
 
+/// Remember that the walk of `chat` is done up to `after`.
+fn save_cursor(
+    store: &mut dyn ResumeStore,
+    chat: ChatId,
+    query: &str,
+    after: MessageId,
+) -> Result<(), ChunkError> {
+    let mut current = store.load()?;
+    current.cursor = Some(Cursor {
+        chat,
+        query: query.to_owned(),
+        after,
+    });
+    store.save(&current)?;
+    Ok(())
+}
+
 /// Copy the matches of `job.query` page by page. A page during which Telegram asked to wait is followed by one of half
 /// the size. After each page the cursor is saved, so a stop, a flood wait or a
 /// crash goes on from there and copies nothing twice. A page with a failed item does not move the cursor past itself:
@@ -277,6 +315,25 @@ pub fn run(
     sleeper: &mut dyn Sleeper,
     control: &Control,
     on_progress: &mut dyn FnMut(&Progress),
+) -> Result<(Outcome, Progress, ChunkStats), ChunkError> {
+    run_watched(job, account, store, sleeper, control, &mut |event| {
+        if let Event::Progress(progress) = event {
+            on_progress(progress);
+        }
+    })
+}
+
+/// [`run`], telling `watch` every step, not only the handled items.
+///
+/// # Errors
+/// As [`run`].
+pub fn run_watched(
+    job: &ChunkJob<'_>,
+    account: &mut dyn Account,
+    store: &mut dyn ResumeStore,
+    sleeper: &mut dyn Sleeper,
+    control: &Control,
+    watch: &mut dyn FnMut(Event<'_>),
 ) -> Result<(Outcome, Progress, ChunkStats), ChunkError> {
     let full = job.page_size.max(MIN_PAGE);
     let mut size = full;
@@ -295,6 +352,7 @@ pub fn run(
         inner: sleeper,
         seen: false,
     };
+    watch(Event::Destination);
     let present: Present =
         match backoff::retry(&job.policy, sleeper, || present::read(account, job.to)) {
             Ok(present) => present,
@@ -312,6 +370,9 @@ pub fn run(
         if control.stop_requested() {
             return Ok((Outcome::Interrupted, total, stats));
         }
+        watch(Event::Reading {
+            page: stats.pages + 1,
+        });
         let chunk = match read_chunk(job, account, sleeper, after, size) {
             Ok(chunk) => chunk,
             // Too long to sit out: the cursor stays, the next run goes on from it.
@@ -322,6 +383,10 @@ pub fn run(
         };
         stats.pages += 1;
         stats.max_resident = stats.max_resident.max(chunk.messages.len());
+        watch(Event::Read {
+            page: stats.pages,
+            messages: chunk.messages.len(),
+        });
         let plan = plan::build_skipping(
             job.source,
             &chunk.messages,
@@ -350,7 +415,7 @@ pub fn run(
             transfer::run(&part_job, account, store, sleeper, control, &mut |p| {
                 let mut now = base;
                 absorb(&mut now, p);
-                on_progress(&now);
+                watch(Event::Progress(&now));
             })?;
         absorb(&mut total, &part);
         total.chunk = stats.pages;
@@ -359,13 +424,7 @@ pub fn run(
         }
         pinned |= part.failed > 0;
         if !pinned && let Some(reached) = chunk.cursor {
-            let mut current = store.load()?;
-            current.cursor = Some(Cursor {
-                chat: job.source.id,
-                query: key.clone(),
-                after: reached,
-            });
-            store.save(&current)?;
+            save_cursor(store, job.source.id, &key, reached)?;
         }
         size = if std::mem::take(&mut sleeper.seen) {
             (size / 2).max(MIN_PAGE)
@@ -408,6 +467,20 @@ pub fn survey(
     store: &dyn ResumeStore,
     sleeper: &mut dyn Sleeper,
 ) -> Result<Survey, ChunkError> {
+    survey_watched(job, account, store, sleeper, &mut |_| {})
+}
+
+/// [`survey`], telling `watch` every page.
+///
+/// # Errors
+/// As [`survey`].
+pub fn survey_watched(
+    job: &ChunkJob<'_>,
+    account: &mut dyn Account,
+    store: &dyn ResumeStore,
+    sleeper: &mut dyn Sleeper,
+    watch: &mut dyn FnMut(Event<'_>),
+) -> Result<Survey, ChunkError> {
     let size = job.page_size.max(MIN_PAGE);
     let key = job.query.key();
     let state = store.load()?;
@@ -420,13 +493,21 @@ pub fn survey(
             .filter(|c| c.chat == job.source.id && c.query == key)
             .map(|c| c.after)
     };
-    let present = present::read(account, job.to)?;
+    watch(Event::Destination);
+    let present = backoff::retry(&job.policy, sleeper, || present::read(account, job.to))?;
     let mut known = state.copied;
     let mut out = Survey::default();
     loop {
+        watch(Event::Reading {
+            page: out.stats.pages + 1,
+        });
         let chunk = read_chunk(job, account, sleeper, after, size)?;
         out.stats.pages += 1;
         out.stats.max_resident = out.stats.max_resident.max(chunk.messages.len());
+        watch(Event::Read {
+            page: out.stats.pages,
+            messages: chunk.messages.len(),
+        });
         let plan = plan::build_skipping(
             job.source,
             &chunk.messages,

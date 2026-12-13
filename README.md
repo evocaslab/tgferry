@@ -112,7 +112,8 @@ channels or "Saved Messages" and a new group), and read each result before the n
 
 Known limits: a file is held in memory while it is copied; a GIF or sticker re-sent as a copy arrives as a plain file;
 polls, locations and contacts cannot be re-sent as copies (reported as failed, not retried); secret chats are never
-listed. After a `FLOOD_WAIT` the run counts the wait down and continues by itself.
+listed. After a `FLOOD_WAIT` the run counts the wait down and continues by itself. Ctrl+C ends the command line at
+once: the resume state holds what was saved up to then (see "Stopping" below).
 
 ## For developers: keys, limits, command line
 
@@ -132,6 +133,13 @@ technical details live here.
   its ids and whether it has a caption). `--report FILE.json|.csv` writes, after a real run, the moved ids (albums
   grouped), skipped counts, failed ids with the reason, the destination chat id and the times; any other extension is
   refused before the run. The report never holds captions, names, phone numbers or secrets.
+- **Progress:** `copy` and `list` say on stderr what they are doing (each step, each page, each counted chat, counts of
+  messages read and units moved, Telegram waits and retries); stdout holds only the result. In a pipe or a file the
+  counts are plain lines, at most one every 5 seconds. Listing the chats is one request and shows no count.
+- **Stopping:** Ctrl+C ends the command line at once. The state is saved every 25 moved units (a paged copy: a quarter
+  of the page size, at least 25), before a Telegram wait and after each page, so up to that many of the last moves may
+  be missing from it. Run the same command again: a file already at the destination is skipped, but a text or link
+  message moved since the last save can be sent twice.
 - **The same in the window:** step 3 of the Transfer screen has the dates and the "Max messages" and "Max size (MB)"
   fields (applied when you leave a field; the preview shows how many units the limits left out), the "Big chat" fields
   "Page size" and "Search text" plus "Start from the oldest message" (the `--page-size`, `--search` and `--restart`

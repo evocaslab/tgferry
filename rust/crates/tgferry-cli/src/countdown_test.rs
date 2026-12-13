@@ -1,5 +1,7 @@
 //! Tests of `countdown.rs`: the command line sits a long wait out and goes on.
 
+use std::time::Instant;
+
 use tgferry_core::fake::FakeAccount;
 use tgferry_core::model::ContentFilter;
 use tgferry_core::traits::Account;
@@ -30,7 +32,8 @@ fn a_long_wait_is_counted_down_and_the_copy_goes_on() {
     let mut said = Vec::new();
     let mut out = Vec::new();
     let mut store = FileStore::new(dir.path().join("state.json"));
-    let mut countdown = Countdown::new(&mut said, false, WaitLog::default(), &mut pause);
+    let screen = Screen::new(&mut said, false, &Instant::now);
+    let mut countdown = Countdown::new(&screen, WaitLog::default(), &mut pause);
     crate::execute(
         &mut out,
         &plan,
@@ -38,6 +41,7 @@ fn a_long_wait_is_counted_down_and_the_copy_goes_on() {
         &mut account,
         &mut store,
         &mut countdown,
+        &screen,
         None,
     )
     .expect("copy");
@@ -62,7 +66,8 @@ fn a_command_waits_as_often_as_telegram_asks_and_a_short_first_wait_is_no_risk()
     let mut calls = 0;
     let mut pause = |_: Duration| {};
     let mut said = Vec::new();
-    let mut countdown = Countdown::new(&mut said, true, WaitLog::default(), &mut pause);
+    let screen = Screen::new(&mut said, true, &Instant::now);
+    let mut countdown = Countdown::new(&screen, WaitLog::default(), &mut pause);
     let first = tgferry_core::backoff::retry(&continuing(), &mut countdown, || {
         calls += 1;
         if calls == 1 {
@@ -77,7 +82,8 @@ fn a_command_waits_as_often_as_telegram_asks_and_a_short_first_wait_is_no_risk()
     assert!(!text.contains("at risk"), "{text}");
 
     let mut calls = 0;
-    let mut countdown = Countdown::new(&mut said, false, WaitLog::default(), &mut pause);
+    let screen = Screen::new(&mut said, false, &Instant::now);
+    let mut countdown = Countdown::new(&screen, WaitLog::default(), &mut pause);
     let many = tgferry_core::backoff::retry(&continuing(), &mut countdown, || {
         calls += 1;
         if calls <= 20 {
@@ -87,4 +93,26 @@ fn a_command_waits_as_often_as_telegram_asks_and_a_short_first_wait_is_no_risk()
         }
     });
     assert_eq!(many, Ok(()));
+}
+
+#[test]
+fn a_retry_after_a_temporary_failure_is_said() {
+    let mut calls = 0;
+    let mut pause = |_: Duration| {};
+    let mut said = Vec::new();
+    let screen = Screen::new(&mut said, false, &Instant::now);
+    let mut countdown = Countdown::new(&screen, WaitLog::default(), &mut pause);
+    let done = tgferry_core::backoff::retry(&continuing(), &mut countdown, || {
+        calls += 1;
+        if calls == 1 {
+            Err(tgferry_core::traits::TransferError::Transient("net".into()))
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        String::from_utf8(said).expect("utf8"),
+        "temporary failure (attempt 1 of 6): trying again in 0:02\n"
+    );
 }
