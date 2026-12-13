@@ -138,6 +138,11 @@ const waitText = computed(() => {
   const label = today ? when.toLocaleTimeString() : when.toLocaleString();
   return t(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", clock(left), label);
 });
+const waitsText = computed(() => {
+  const count = status.value?.waits_last_hour ?? 0;
+  return count > 0 ? t("transfer.waits_last_hour", String(count)) : null;
+});
+const atRisk = computed(() => status.value?.at_risk ?? false);
 const canResume = computed(() => ["paused", "flood_wait", "failed"].includes(state.value));
 const ready = computed(
   () => from.value !== null && to.value !== null && from.value !== to.value && ticked.value.length > 0,
@@ -703,6 +708,8 @@ onBeforeUnmount(() => {
     </form>
     <!-- A timer is not read out every second; the state below says once that it waits. -->
     <p v-if="waitText" class="card" role="timer">{{ waitText }}</p>
+    <p v-if="atRisk" class="error with-icon" role="alert"><AppIcon name="alert" /> {{ t("transfer.at_risk") }}</p>
+    <p v-if="waitsText" class="muted">{{ waitsText }}</p>
     <div v-if="status" class="card" role="status" :aria-busy="running">
       <p>
         <strong>{{ t(status.reading === null ? `transfer.state.${status.state}` : "transfer.phase.reading") }}</strong>

@@ -32,6 +32,7 @@ use tgferry_core::search::{self, ChatSearch};
 use tgferry_core::traits::{Account, TransferError};
 use tgferry_core::transfer::{self, Control, Job, Outcome, Progress};
 use tgferry_core::version;
+use tgferry_core::waits::WaitLog;
 
 use crate::activity::{self, ActivityLog, Note};
 use crate::dto::{
@@ -143,6 +144,8 @@ struct Inner {
     /// The background count. Taken alone (never while holding the session).
     count: Mutex<CountSlot>,
     control: Control,
+    /// The waits Telegram asked for lately. Taken alone.
+    waits: Mutex<WaitLog>,
     /// How far the delete check or run is, and the user's "stop" for it. Taken alone.
     deletion: Mutex<DeleteStatus>,
     delete_stop: AtomicBool,
@@ -186,6 +189,8 @@ fn idle() -> TransferStatus {
         kinds: Vec::new(),
         chunk: None,
         chunks: None,
+        waits_last_hour: 0,
+        at_risk: false,
     }
 }
 
@@ -291,6 +296,8 @@ fn from_progress(
         kinds: kind_progress(p),
         chunk: (p.chunk > 0).then(|| u32_of(p.chunk)),
         chunks: ctx.chunks.map(|n| n.max(u32_of(p.chunk))),
+        waits_last_hour: 0,
+        at_risk: false,
     }
 }
 
@@ -551,6 +558,7 @@ impl App {
         demo: bool,
         item_delay: Duration,
     ) -> Self {
+        let waits = WaitLog::load(WaitLog::file(&paths, demo));
         let app = Self {
             inner: Arc::new(Inner {
                 paths,
@@ -579,6 +587,7 @@ impl App {
                     handle: None,
                 }),
                 control: Control::new(),
+                waits: Mutex::new(waits),
                 deletion: Mutex::new(deleting::none()),
                 delete_stop: AtomicBool::new(false),
                 activity: Mutex::new(ActivityLog::new()),
@@ -1305,7 +1314,8 @@ impl App {
 
     /// The state of the transfer.
     pub fn transfer_status(&self) -> Result<TransferStatus, ApiError> {
-        Ok(lock(&self.inner.transfer)?.status.clone())
+        let status = lock(&self.inner.transfer)?.status.clone();
+        Ok(self.with_waits(status))
     }
 
     /// Start a transfer; it runs on its own thread, poll [`App::transfer_status`].
@@ -1316,7 +1326,7 @@ impl App {
                 "a transfer waits for Telegram: pause or cancel it first",
             ));
         }
-        self.launch(request)
+        self.launch(request).map(|status| self.with_waits(status))
     }
 
     fn launch(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {

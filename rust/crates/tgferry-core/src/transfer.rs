@@ -38,6 +38,10 @@ impl Sleeper for SaveBeforeWait<'_> {
     fn cancelled(&self) -> bool {
         self.inner.cancelled()
     }
+
+    fn flooded(&mut self, seconds: u32) {
+        self.inner.flooded(seconds);
+    }
 }
 
 /// A request to stop at the next item (pause). Resuming is running the same plan again: the state skips what is done.
