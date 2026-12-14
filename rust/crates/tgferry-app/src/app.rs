@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use tgferry_core::backoff;
 use tgferry_core::chunk;
 use tgferry_core::config::{self, Credentials};
 use tgferry_core::dedupe::Dedupe;
@@ -54,8 +55,11 @@ type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 #[path = "deleting.rs"]
 mod deleting;
+#[path = "reading.rs"]
+mod reading;
 #[path = "waiting.rs"]
 mod waiting;
+use reading::{PreviewWaits, ReadSleeper, read_policy};
 use waiting::{ActivitySleeper, flood_end, policy_of};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
@@ -143,6 +147,7 @@ struct Inner {
     histories: Mutex<Histories>,
     /// The background count. Taken alone (never while holding the session).
     count: Mutex<CountSlot>,
+    preview_waits: Mutex<PreviewWaits>,
     control: Control,
     /// The waits Telegram asked for lately. Taken alone.
     waits: Mutex<WaitLog>,
@@ -211,6 +216,7 @@ const fn no_count() -> CountStatus {
         read: 0,
         expected: None,
         message: None,
+        resume_at_ms: None,
     }
 }
 
@@ -606,6 +612,7 @@ impl App {
                     cancel: Arc::new(AtomicBool::new(false)),
                     handle: None,
                 }),
+                preview_waits: Mutex::new(PreviewWaits::default()),
                 control: Control::new(),
                 waits: Mutex::new(waits),
                 deletion: Mutex::new(deleting::none()),
@@ -763,6 +770,11 @@ impl App {
         })
     }
 
+    /// An activity operation whose first line comes later.
+    fn new_op(&self) -> u64 {
+        self.inner.activity.lock().map_or(0, |mut log| log.new_op())
+    }
+
     fn set_connection(&self, state: ConnectionState, wait_until_ms: Option<i64>) {
         if let Ok(mut log) = self.inner.activity.lock() {
             log.set_connection(state, wait_until_ms);
@@ -903,7 +915,7 @@ impl App {
     pub fn login_phone(&self, input: &LoginPhone) -> Result<AccountStatus, ApiError> {
         // A new login may be another account: nothing read before is its.
         lock(&self.inner.histories)?.clear();
-        self.stop_count();
+        self.stop_reads();
         self.with_session(|s| {
             s.login()
                 .request_code(&input.phone)
@@ -964,7 +976,7 @@ impl App {
         *guard = None;
         lock(&self.inner.search)?.clear();
         lock(&self.inner.histories)?.clear();
-        self.stop_count();
+        self.stop_reads();
         self.remember_login(LoginState::LoggedOut);
         self.set_connection(ConnectionState::NotConnected, None);
         if !self.inner.demo {
@@ -1019,7 +1031,13 @@ impl App {
     /// The source history is read newest first for [`overview::WALK_BUDGET`] at most: a long one answers with what was
     /// read by then (`complete: false`, a lower bound) instead of keeping the user waiting; [`App::count_start`] reads
     /// all of it in the background. A history read once is kept, so the next preview of the chat reads nothing.
+    ///
+    /// A flood wait does not fail the preview: it is sat out (see [`App::preview_wait`], [`App::preview_cancel`]).
     pub fn preview(&self, request: &PreviewRequest) -> Result<PreviewInfo, ApiError> {
+        self.preview_through_waits(request.from, || self.preview_once(request))
+    }
+
+    fn preview_once(&self, request: &PreviewRequest) -> Result<PreviewInfo, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;
@@ -1152,6 +1170,7 @@ impl App {
                 read: u32_of(h.messages.len()),
                 expected: None,
                 message: None,
+                resume_at_ms: None,
             };
             return Ok(slot.status.clone());
         }
@@ -1171,6 +1190,7 @@ impl App {
             read: u32_of(seed.newest_first.len()),
             expected,
             message: None,
+            resume_at_ms: None,
         };
         let (app, job, cancel) = (self.clone(), slot.job, Arc::clone(&slot.cancel));
         // An older thread ends on its own (its flag is set); only the newest one is joined by `wait_count`.
@@ -1192,8 +1212,12 @@ impl App {
         Ok(slot.status.clone())
     }
 
-    /// Stop a background count without waiting for it (logout, a transfer takes the session).
-    fn stop_count(&self) {
+    /// Stop a background count and the waiting previews without waiting for them (login, logout, a transfer takes
+    /// the session).
+    fn stop_reads(&self) {
+        if let Ok(mut waits) = self.inner.preview_waits.lock() {
+            waits.cancel();
+        }
         if let Ok(slot) = self.inner.count.lock() {
             slot.cancel.store(true, Ordering::Relaxed);
         }
@@ -1219,7 +1243,8 @@ impl App {
     }
 
     /// The thread of a count: one page per session lock (other calls go between pages), until the history ends, the
-    /// cancel flag is set or a call fails. What was read is kept for the previews.
+    /// cancel flag is set or a call fails. A flood wait is counted down and sat out, then the same page is asked again.
+    /// What was read is kept for the previews.
     fn run_count(&self, job: u64, chat: ChatId, seed: Seed, generation: u64, cancel: &AtomicBool) {
         let op = self.begin(Note::new(
             ActivityKind::Preview,
@@ -1230,14 +1255,25 @@ impl App {
             mut newest_first,
             mut before,
         } = seed;
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        let publish = |at| self.count_update(job, |s| s.resume_at_ms = at);
+        let mut sleeper = ReadSleeper::new(self, Some(op), &cancelled, &publish);
         let end = loop {
-            if cancel.load(Ordering::Relaxed) {
+            if cancelled() {
                 break Ok(false);
             }
-            let page = self.with_account(|a| {
-                a.history_page(chat, before, overview::PAGE)
-                    .map_err(|e| telegram(&e))
+            // The session is taken per call, so a wait holds nothing.
+            let page = backoff::retry(&read_policy(), &mut sleeper, || {
+                match self.with_account(|a| Ok(a.history_page(chat, before, overview::PAGE))) {
+                    Ok(page) => page.map(Ok),
+                    Err(e) => Ok(Err(e)),
+                }
             });
+            let page = match page {
+                Ok(page) => page,
+                Err(_) if cancelled() => break Ok(false),
+                Err(e) => Err(telegram(&e)),
+            };
             match page {
                 Ok(page) => {
                     newest_first.extend(page.messages);
@@ -1386,8 +1422,8 @@ impl App {
             return Err(ApiError::new(ErrorCode::Internal, "no session"));
         };
         self.inner.control.clear();
-        // The transfer takes the session: a count that runs stops (what it read is kept).
-        self.stop_count();
+        // The transfer takes the session: a count or a waiting preview stops (what it read is kept).
+        self.stop_reads();
         let mut slot = lock(&self.inner.transfer)?;
         slot.status = TransferStatus {
             state: TransferState::Running,

@@ -152,6 +152,8 @@ pub struct FakeAccount {
     pub flood_after: Option<(usize, u32)>,
     /// Failures handed out by the next [`Account::messages_page`] calls only.
     pub search_script: VecDeque<TransferError>,
+    /// Failures handed out by the next [`Account::history_page`] calls only.
+    pub history_script: VecDeque<TransferError>,
     /// Forwarding any of these messages fails: it cannot be copied.
     pub unforwardable: BTreeSet<MessageId>,
     /// Sends the account accepted.
@@ -431,6 +433,7 @@ impl Account for FakeAccount {
         if !self.page_delay.is_zero() {
             std::thread::sleep(self.page_delay);
         }
+        self.history_script.pop_front().map_or(Ok(()), Err)?;
         self.scripted()?;
         let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         Ok(page_of(history, before, limit))

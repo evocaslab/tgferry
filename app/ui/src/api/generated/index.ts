@@ -37,6 +37,7 @@ export type { MarkdownPage } from "./MarkdownPage";
 export type { PlanList } from "./PlanList";
 export type { PreviewInfo } from "./PreviewInfo";
 export type { PreviewRequest } from "./PreviewRequest";
+export type { PreviewWait } from "./PreviewWait";
 export type { RecentMessage } from "./RecentMessage";
 export type { ReportSaveRequest } from "./ReportSaveRequest";
 export type { ReportSaved } from "./ReportSaved";

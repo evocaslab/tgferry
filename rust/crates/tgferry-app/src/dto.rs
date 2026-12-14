@@ -410,6 +410,17 @@ pub struct CountStatus {
     pub expected: Option<u32>,
     /// Why it failed.
     pub message: Option<String>,
+    /// While a running count waits for Telegram: when the wait ends (Unix ms).
+    #[ts(type = "number | null")]
+    pub resume_at_ms: Option<i64>,
+}
+
+/// Whether a preview sits out a flood wait of Telegram.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PreviewWait {
+    /// When the wait ends (Unix ms); none when no preview waits.
+    #[ts(type = "number | null")]
+    pub resume_at_ms: Option<i64>,
 }
 
 /// Ask for the quick look at one chat.

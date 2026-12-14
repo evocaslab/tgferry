@@ -15,6 +15,7 @@ import type {
   PlanList,
   PreviewInfo,
   PreviewRequest,
+  PreviewWait,
   ReportSaved,
   SettingsInfo,
   TransferStatus,
@@ -119,6 +120,10 @@ export const preview = (
     ...limitFields(limits),
     ...toField(to),
   });
+/** Whether a preview sits out a wait Telegram asked for; polled while one is out. */
+export const previewWait = (): Promise<PreviewWait> => call("preview_wait");
+/** Stop waiting: the waiting preview answers with the wait as its error. */
+export const previewCancel = (): Promise<PreviewWait> => call("preview_cancel");
 /** Count the whole history of a source chat in the background ("Count all"); poll `countStatus`. */
 export const countStart = (chat: number): Promise<CountStatus> => call("count_start", { chat });
 /** How far the background count got. */

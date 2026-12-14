@@ -53,7 +53,8 @@ impl Sleeper for Stoppable<'_> {
     }
 
     fn flooded(&mut self, seconds: u32) {
-        self.app.flood_seen(None, seconds);
+        self.app
+            .flood_seen(None, crate::dto::ActivityKind::Transfer, seconds);
     }
 
     fn cancelled(&self) -> bool {
