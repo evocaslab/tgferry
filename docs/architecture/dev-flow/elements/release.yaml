@@ -1,7 +1,8 @@
 id: release
 kind: container
-name: "Release: job auto-release bumps the version and tags vX.Y.Z; release job publishes archives"
+name: "Release: auto-release tags vX.Y.Z; the tag run adds the Windows archive (its failure fails the run) and publishes"
 parent: tgferry
 tech: "scripts/app-release.sh, GitHub Actions"
 sources:
   - {kind: file, ref: scripts/app-release.sh}
+  - {kind: file, ref: .github/workflows/app.yml}
