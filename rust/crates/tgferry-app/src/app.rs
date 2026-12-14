@@ -55,6 +55,8 @@ type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 #[path = "deleting.rs"]
 mod deleting;
+#[path = "queued.rs"]
+mod queued;
 #[path = "reading.rs"]
 mod reading;
 #[path = "waiting.rs"]
@@ -856,7 +858,7 @@ impl App {
         &self,
         f: impl FnOnce(&mut dyn Session) -> Result<R, ApiError>,
     ) -> Result<R, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         self.ensure(&mut guard)?;
         let session = guard
             .as_mut()
@@ -882,7 +884,7 @@ impl App {
     /// Login state of the account. A saved real session is opened on the first ask, so "stay logged in" shows the
     /// chats right away; when that fails (offline) the login screen shows and the error is in the log.
     pub fn account(&self) -> Result<AccountStatus, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         if guard.is_none() {
             if self.running()? {
                 return Ok(AccountStatus {
@@ -963,7 +965,7 @@ impl App {
 
     /// End the session: Telegram is told, the session file is gone, the next start asks for the code again.
     pub fn logout(&self) -> Result<AccountStatus, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         if guard.is_none() && self.running()? {
             return Err(ApiError::new(
                 ErrorCode::Busy,
@@ -1386,7 +1388,7 @@ impl App {
     }
 
     fn launch(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         if self.running()? {
             return Err(ApiError::new(ErrorCode::Busy, "a transfer is running"));
         }

@@ -128,6 +128,17 @@ describe("the status bar", () => {
     expect(w.text()).not.toContain("activity.bar.error");
   });
 
+  it("says a call waits for another operation", async () => {
+    const queued = event(4, { kind: "app", text: "activity.session.queued" });
+    const feed = createFeed(() => Promise.resolve(page({ events: [queued], next: 4, current: queued })));
+    const w = mount(ActivityBar, { props: { feed, open: false } });
+    await feed.poll();
+    await flushPromises();
+    // On the bar, and said to a screen reader as a new step.
+    expect(w.text()).toContain("activity.session.queued");
+    expect(w.get("[role='status']").text()).toContain("activity.session.queued");
+  });
+
   it("shows when Telegram asked to wait", async () => {
     const feed = createFeed(() => Promise.resolve(page({ connection: "waiting", wait_until_ms: Date.UTC(2026, 0, 1, 10, 0, 5) })));
     await feed.poll();

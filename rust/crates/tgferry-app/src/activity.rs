@@ -35,6 +35,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.session.not_kept",
     "activity.session.removed",
     "activity.session.forgotten",
+    "activity.session.queued",
+    "activity.session.free",
     "activity.chats.fetch",
     "activity.chats.ok",
     "activity.overview.fetch",

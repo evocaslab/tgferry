@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The app says "Waiting for another operation to finish..." when a call is queued behind one that holds the
+  connection to Telegram.
+
 ### Fixed
 
 - Releases carry the Windows archive again (0.2.29 to 0.2.33 were published with the Linux one only).
