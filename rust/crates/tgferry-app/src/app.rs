@@ -61,7 +61,7 @@ mod queued;
 mod reading;
 #[path = "waiting.rs"]
 mod waiting;
-use reading::{PreviewWaits, ReadSleeper, read_policy};
+use reading::{Latest, PreviewWaits, ReadSleeper, read_policy};
 use waiting::{ActivitySleeper, flood_end, policy_of};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
@@ -150,6 +150,9 @@ struct Inner {
     /// The background count. Taken alone (never while holding the session).
     count: Mutex<CountSlot>,
     preview_waits: Mutex<PreviewWaits>,
+    /// Chat searches and overview cards: of each, only the newest one waits.
+    searches: Latest,
+    overviews: Latest,
     control: Control,
     /// The waits Telegram asked for lately. Taken alone.
     waits: Mutex<WaitLog>,
@@ -615,6 +618,8 @@ impl App {
                     handle: None,
                 }),
                 preview_waits: Mutex::new(PreviewWaits::default()),
+                searches: Latest::default(),
+                overviews: Latest::default(),
                 control: Control::new(),
                 waits: Mutex::new(waits),
                 deletion: Mutex::new(deleting::none()),
@@ -1001,7 +1006,15 @@ impl App {
     /// A chat picker's answer: the recent chats for an empty query, else the matches (see [`tgferry_core::search`]
     /// for what a query costs). The real client lists chats without counts; a preview counts one. With `all`, every
     /// dialog is listed first, so an old chat outside the recent page (a deleted account) is found too.
+    ///
+    /// A flood wait is sat out as a preview's is; a newer search takes over from a waiting one.
     pub fn chat_search(&self, input: &ChatQuery) -> Result<ChatSearchResult, ApiError> {
+        // The recent chats (no query) are usually kept already: they are never held back.
+        let hold = !input.query.trim().is_empty();
+        self.latest_through_waits(&self.inner.searches, hold, || self.search_once(input))
+    }
+
+    fn search_once(&self, input: &ChatQuery) -> Result<ChatSearchResult, ApiError> {
         let demo = self.inner.demo;
         let all = input.all.unwrap_or(false);
         let found = self.with_account(|a| {
@@ -1077,10 +1090,21 @@ impl App {
 
     /// The quick look at one chat (source or destination): messages per content type from the counters and the
     /// newest messages, without walking the history, so a chat with a long history answers as fast as a short one.
+    ///
+    /// A flood wait is sat out as a preview's is; the card of a chat picked later takes over from a waiting one.
     pub fn chat_overview(&self, request: &ChatOverviewRequest) -> Result<ChatOverview, ApiError> {
+        self.latest_through_waits(&self.inner.overviews, true, || self.overview_once(request))
+    }
+
+    fn overview_once(&self, request: &ChatOverviewRequest) -> Result<ChatOverview, ApiError> {
         self.with_account(|a| {
-            let chat = find(a, &self.inner.search, request.chat, Role::Source)
-                .or_else(|_| find(a, &self.inner.search, request.chat, Role::Destination))?;
+            let chat = match find(a, &self.inner.search, request.chat, Role::Source) {
+                // A wait is not "no such source": asking again at once would only repeat it.
+                Err(e) if e.code != ErrorCode::FloodWait => {
+                    find(a, &self.inner.search, request.chat, Role::Destination)
+                }
+                found => found,
+            }?;
             let counts = a.chat_counts(chat.id).map_err(|e| telegram(&e))?;
             let recent = a
                 .peek(chat.id, overview::PEEK_LIMIT)
@@ -1145,19 +1169,24 @@ impl App {
     /// preview read; poll [`App::count_status`], stop with [`App::count_cancel`]. A chat already read whole answers
     /// `complete` at once. A count of another chat that still runs is stopped.
     pub fn count_start(&self, request: &CountRequest) -> Result<CountStatus, ApiError> {
-        let (chat, kept, generation, expected) = self.with_account(|a| {
-            let chat = find(a, &self.inner.search, request.chat, Role::Source)?;
-            let (kept, generation) = {
-                let mut histories = lock(&self.inner.histories)?;
-                (histories.get(chat.id), histories.generation())
-            };
-            let expected = match &kept {
-                Some(h) if h.complete => None,
-                // Telegram's counter, for "N of about M"; a count without it still runs.
-                _ => a.chat_counts(chat.id).ok().map(|c| u32_of(c.total)),
-            };
-            Ok((chat.id, kept, generation, expected))
-        })?;
+        // A wait on the lookup is sat out as a preview's is (the count's own waits are in its status).
+        let lookup = || {
+            self.with_account(|a| {
+                let chat = find(a, &self.inner.search, request.chat, Role::Source)?;
+                let (kept, generation) = {
+                    let mut histories = lock(&self.inner.histories)?;
+                    (histories.get(chat.id), histories.generation())
+                };
+                let expected = match &kept {
+                    Some(h) if h.complete => None,
+                    // Telegram's counter, for "N of about M"; a count without it still runs.
+                    _ => a.chat_counts(chat.id).ok().map(|c| u32_of(c.total)),
+                };
+                Ok((chat.id, kept, generation, expected))
+            })
+        };
+        let (chat, kept, generation, expected) =
+            self.read_through_waits(None, &|| false, lookup)?;
         let mut slot = lock(&self.inner.count)?;
         if slot.status.chat == Some(chat) && slot.status.state == CountState::Running {
             return Ok(slot.status.clone());
@@ -1321,7 +1350,13 @@ impl App {
 
     /// The plan of a transfer from one chat as one line per unit (what a start would move, in order), the same lines as
     /// `tgferry-cli copy --dry-run --list`. Capped at [`LIST_LINES_MAX`] lines; `more` counts the units left out of the text.
+    ///
+    /// A flood wait is sat out as a preview's is.
     pub fn plan_list(&self, request: &PreviewRequest) -> Result<PlanList, ApiError> {
+        self.preview_through_waits(request.from, || self.list_once(request))
+    }
+
+    fn list_once(&self, request: &PreviewRequest) -> Result<PlanList, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;

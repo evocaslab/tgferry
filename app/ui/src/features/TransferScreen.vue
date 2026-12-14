@@ -22,8 +22,6 @@ import {
   deleteStatus,
   planList,
   preview,
-  previewCancel,
-  previewWait,
   reportSave,
   toApiError,
   transferCancel,
@@ -35,12 +33,14 @@ import {
 } from "../api/queries";
 import { loadBuildInfo } from "../buildInfo";
 import { buildReport, skippedLines } from "../copyDetails";
+import { clock, countdown } from "../countdown";
 import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 import ChatOverviewCard from "./ChatOverviewCard.vue";
 import ChatPicker from "./ChatPicker.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
+import ReadWait from "./ReadWait.vue";
 import { lastChat, rememberChat } from "../lastChats";
 
 /** The report text for the copy button: the status as plain lines, plus version and commit. */
@@ -130,19 +130,9 @@ watch(autoContinue, (on) => {
 });
 // The countdown of a wait: the clock of this machine, ticked by the status timer.
 const now = ref(Date.now());
-/** The line of a wait that ends at `at` (the time left and the clock time), or null once it has ended. */
-function countdown(key: string, at: number | null): string | null {
-  if (at === null) return null;
-  const left = Math.ceil((at - now.value) / 1000);
-  if (left <= 0) return null;
-  const when = new Date(at);
-  const today = when.toDateString() === new Date(now.value).toDateString();
-  const label = today ? when.toLocaleTimeString() : when.toLocaleString();
-  return t(key, clock(left), label);
-}
 const waitText = computed(() => {
   const at = status.value?.resume_at_ms ?? null;
-  const line = countdown(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", at);
+  const line = countdown(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", at, now.value);
   if (line !== null || at === null) return line;
   return waiting.value ? null : t("transfer.wait_ended");
 });
@@ -205,26 +195,12 @@ const count = ref<CountStatus | null>(null);
 let countTimer: ReturnType<typeof setInterval> | undefined;
 const counting = computed(() => count.value?.state === "running");
 const partial = computed(() => info.value !== null && !info.value.complete && !previewStale.value);
-// A wait Telegram asked for during the count or the preview: both go on by themselves.
+// A wait Telegram asked for during the count: it goes on by itself.
 const countWait = computed(() =>
-  counting.value ? countdown("transfer.countdown", count.value?.resume_at_ms ?? null) : null,
+  counting.value ? countdown("transfer.countdown", count.value?.resume_at_ms ?? null, now.value) : null,
 );
-const previewResumeAt = ref<number | null>(null);
-const previewWaitText = computed(() =>
-  loadingPreview.value ? countdown("transfer.countdown", previewResumeAt.value) : null,
-);
-function pollPreviewWait(): void {
-  // A missed poll is no error of the preview itself; the next one tries again.
-  void previewWait().then(
-    (w) => {
-      previewResumeAt.value = w.resume_at_ms;
-    },
-    () => undefined,
-  );
-}
-async function cancelPreview(): Promise<void> {
-  previewResumeAt.value = (await guard(previewCancel, false))?.resume_at_ms ?? null;
-}
+// A count being started: the chat is looked up first, and that may have to wait too.
+const countStarting = ref(false);
 const countText = computed(() => {
   const c = count.value;
   if (c === null) return null;
@@ -253,7 +229,9 @@ function takeCount(next: CountStatus | undefined): void {
 async function askCountAll(): Promise<void> {
   if (from.value === null || counting.value) return;
   const chat = from.value;
+  countStarting.value = true;
   takeCount(await guard(() => countStart(chat), true));
+  countStarting.value = false;
   if (!counting.value || countTimer !== undefined) return;
   countTimer = setInterval(() => {
     void guard(countStatus, false).then(takeCount);
@@ -280,7 +258,6 @@ async function loadPreview(): Promise<void> {
   const chat = from.value;
   const current = (): boolean => asked === previewAsked;
   loadingPreview.value = true;
-  previewResumeAt.value = null;
   // The default is every type ticked; keep the choice while the same chat stays selected.
   const dest = to.value ?? undefined;
   const result = await guard(
@@ -391,14 +368,6 @@ function toggleKind(kind: ContentType, on: boolean): void {
 /** Tick every type that has messages (a type with none stays off), or clear them all. */
 function tickAll(on: boolean): void {
   setTicked(on ? (info.value?.kinds ?? []).filter((k) => previewStale.value || k.count > 0).map((k) => k.kind) : []);
-}
-
-/** Seconds as h:mm:ss or m:ss (language neutral). */
-function clock(total: number): string {
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = String(total % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
 // Optional deletion: off until the user asks, then an explicit tick with the count shown.
@@ -533,7 +502,6 @@ onMounted(() => {
   timer = setInterval(() => {
     now.value = Date.now();
     if (running.value) void poll();
-    if (loadingPreview.value) pollPreviewWait();
   }, 500);
 });
 onBeforeUnmount(() => {
@@ -562,10 +530,7 @@ onBeforeUnmount(() => {
         <legend>{{ t("transfer.step.what") }}</legend>
         <p class="muted">{{ t("transfer.dry_run") }}</p>
         <p v-if="loadingPreview" class="muted" role="status">{{ t("common.loading") }}</p>
-        <p v-if="previewWaitText" class="muted" role="timer">
-          {{ previewWaitText }}
-          <button type="button" @click="cancelPreview">{{ t("transfer.preview_wait_cancel") }}</button>
-        </p>
+        <ReadWait :active="loadingPreview || loadingList || countStarting" />
         <p v-if="countText" class="muted" :role="countWait ? 'timer' : 'status'">
           {{ countWait ?? countText }}
           <button v-if="counting" type="button" @click="cancelCount">{{ t("transfer.count_cancel") }}</button>

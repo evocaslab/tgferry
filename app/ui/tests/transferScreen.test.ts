@@ -325,6 +325,31 @@ describe("TransferScreen errors", () => {
     w.unmount();
   });
 
+  it("counts down a wait while the list is read", async () => {
+    const w = await mountPicked();
+    planList.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue({ resume_at_ms: Date.now() + 60_000 });
+    await w.findAll("button").find((b) => b.text().includes("transfer.list.show"))?.trigger("click");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    previewWait.mockResolvedValue({ resume_at_ms: null });
+    w.unmount();
+  });
+
+  it("counts down a wait on the lookup that starts a count", async () => {
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#since").setValue("2024-01-01");
+    await flushPromises();
+    countStart.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue({ resume_at_ms: Date.now() + 60_000 });
+    await w.findAll("button").find((b) => b.text() === "transfer.count_all")?.trigger("click");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    previewWait.mockResolvedValue({ resume_at_ms: null });
+    w.unmount();
+  });
+
   it("counts down a wait during a count, with the count's cancel button", async () => {
     const w = await mountPicked();
     preview.mockResolvedValue({ ...counts, complete: false });

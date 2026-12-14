@@ -5,6 +5,8 @@ import type { ApiError, ChatOverview } from "../src/api/generated";
 const chatOverview = vi.fn<(chat: number) => Promise<ChatOverview>>();
 vi.mock("../src/api/queries", () => ({
   chatOverview: (chat: number) => chatOverview(chat),
+  previewWait: () => Promise.resolve({ resume_at_ms: Date.now() + 60_000 }),
+  previewCancel: () => Promise.resolve({ resume_at_ms: null }),
   toApiError: (e: unknown) => ({ ...(e as ApiError) }),
 }));
 vi.mock("../src/i18n", () => ({
@@ -50,7 +52,20 @@ const overview: ChatOverview = {
 };
 
 describe("ChatOverviewCard", () => {
-  beforeEach(() => chatOverview.mockReset());
+  // A block body: a returned mock would be taken as a teardown and called.
+  beforeEach(() => {
+    chatOverview.mockReset();
+  });
+
+  it("counts down Telegram's wait while the card is read", async () => {
+    vi.useFakeTimers();
+    chatOverview.mockReturnValue(new Promise(() => undefined));
+    const w = mount(ChatOverviewCard, { props: { chat: 1 } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    w.unmount();
+    vi.useRealTimers();
+  });
 
   it("shows the counts, 'about' when not exact, and the five newest messages in order", async () => {
     chatOverview.mockResolvedValue(overview);
