@@ -44,7 +44,7 @@ libraries) or `just app-bundle-docker` (Linux archive built from `docker/Dockerf
 `dist/`. The GitHub Actions workflow `app` runs the gate on every change and builds the Linux archive on pushes to
 `main`, on GitHub-hosted runners (a private copy uses the self-hosted runner named by the repository variable `RUNNER`
 when it is set); a `v*` tag
-also builds Windows (GitHub-hosted, best effort) and attaches the archives to the release (a manual run builds Windows
+also builds Windows (GitHub-hosted; a failure fails the run, the Linux archive is still released) and attaches the archives to the release (a manual run builds Windows
 with `windows: true`). It needs no secret beyond the default `GITHUB_TOKEN`.
 
 Releases are automatic: after a green push to `main` that changed the app (`rust/`, `app/`, `assets/`, the guides or

@@ -5,6 +5,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Releases carry the Windows archive again (0.2.29 to 0.2.33 were published with the Linux one only).
+
 ## [0.2.33] - 2026-12-14
 
 ### Fixed
