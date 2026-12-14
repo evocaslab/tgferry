@@ -148,13 +148,14 @@ impl Sleeper for ActivitySleeper<'_> {
     }
 
     fn flooded(&mut self, seconds: u32) {
-        self.app.flood_seen(Some(self.op), seconds);
+        self.app
+            .flood_seen(Some(self.op), ActivityKind::Transfer, seconds);
     }
 }
 
 impl App {
     /// Count a wait Telegram asked for and say so: how long, how many in the last hour, and whether that is a risk.
-    pub(super) fn flood_seen(&self, op: Option<u64>, seconds: u32) {
+    pub(super) fn flood_seen(&self, op: Option<u64>, kind: ActivityKind, seconds: u32) {
         let Ok(recent) = self
             .inner
             .waits
@@ -168,8 +169,7 @@ impl App {
         } else {
             "activity.wait.count"
         };
-        let note = Note::new(ActivityKind::Transfer, ActivityPhase::Retry, key)
-            .args([seconds, recent.count]);
+        let note = Note::new(kind, ActivityPhase::Retry, key).args([seconds, recent.count]);
         match op {
             Some(op) => self.note(op, note),
             None => self.single(note),
@@ -434,7 +434,7 @@ impl App {
         seconds: u32,
         op: u64,
     ) -> Option<TransferStatus> {
-        self.flood_seen(Some(op), seconds);
+        self.flood_seen(Some(op), ActivityKind::Transfer, seconds);
         let mut slot = self.inner.transfer.lock().ok()?;
         if slot.busy || slot.round != round {
             return None;

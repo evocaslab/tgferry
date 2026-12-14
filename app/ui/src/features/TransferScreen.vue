@@ -22,6 +22,8 @@ import {
   deleteStatus,
   planList,
   preview,
+  previewCancel,
+  previewWait,
   reportSave,
   toApiError,
   transferCancel,
@@ -128,15 +130,21 @@ watch(autoContinue, (on) => {
 });
 // The countdown of a wait: the clock of this machine, ticked by the status timer.
 const now = ref(Date.now());
-const waitText = computed(() => {
-  const at = status.value?.resume_at_ms ?? null;
+/** The line of a wait that ends at `at` (the time left and the clock time), or null once it has ended. */
+function countdown(key: string, at: number | null): string | null {
   if (at === null) return null;
   const left = Math.ceil((at - now.value) / 1000);
-  if (left <= 0) return waiting.value ? null : t("transfer.wait_ended");
+  if (left <= 0) return null;
   const when = new Date(at);
   const today = when.toDateString() === new Date(now.value).toDateString();
   const label = today ? when.toLocaleTimeString() : when.toLocaleString();
-  return t(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", clock(left), label);
+  return t(key, clock(left), label);
+}
+const waitText = computed(() => {
+  const at = status.value?.resume_at_ms ?? null;
+  const line = countdown(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", at);
+  if (line !== null || at === null) return line;
+  return waiting.value ? null : t("transfer.wait_ended");
 });
 const waitsText = computed(() => {
   const count = status.value?.waits_last_hour ?? 0;
@@ -197,6 +205,26 @@ const count = ref<CountStatus | null>(null);
 let countTimer: ReturnType<typeof setInterval> | undefined;
 const counting = computed(() => count.value?.state === "running");
 const partial = computed(() => info.value !== null && !info.value.complete && !previewStale.value);
+// A wait Telegram asked for during the count or the preview: both go on by themselves.
+const countWait = computed(() =>
+  counting.value ? countdown("transfer.countdown", count.value?.resume_at_ms ?? null) : null,
+);
+const previewResumeAt = ref<number | null>(null);
+const previewWaitText = computed(() =>
+  loadingPreview.value ? countdown("transfer.countdown", previewResumeAt.value) : null,
+);
+function pollPreviewWait(): void {
+  // A missed poll is no error of the preview itself; the next one tries again.
+  void previewWait().then(
+    (w) => {
+      previewResumeAt.value = w.resume_at_ms;
+    },
+    () => undefined,
+  );
+}
+async function cancelPreview(): Promise<void> {
+  previewResumeAt.value = (await guard(previewCancel, false))?.resume_at_ms ?? null;
+}
 const countText = computed(() => {
   const c = count.value;
   if (c === null) return null;
@@ -252,6 +280,7 @@ async function loadPreview(): Promise<void> {
   const chat = from.value;
   const current = (): boolean => asked === previewAsked;
   loadingPreview.value = true;
+  previewResumeAt.value = null;
   // The default is every type ticked; keep the choice while the same chat stays selected.
   const dest = to.value ?? undefined;
   const result = await guard(
@@ -504,6 +533,7 @@ onMounted(() => {
   timer = setInterval(() => {
     now.value = Date.now();
     if (running.value) void poll();
+    if (loadingPreview.value) pollPreviewWait();
   }, 500);
 });
 onBeforeUnmount(() => {
@@ -532,8 +562,12 @@ onBeforeUnmount(() => {
         <legend>{{ t("transfer.step.what") }}</legend>
         <p class="muted">{{ t("transfer.dry_run") }}</p>
         <p v-if="loadingPreview" class="muted" role="status">{{ t("common.loading") }}</p>
-        <p v-if="countText" class="muted" role="status">
-          {{ countText }}
+        <p v-if="previewWaitText" class="muted" role="timer">
+          {{ previewWaitText }}
+          <button type="button" @click="cancelPreview">{{ t("transfer.preview_wait_cancel") }}</button>
+        </p>
+        <p v-if="countText" class="muted" :role="countWait ? 'timer' : 'status'">
+          {{ countWait ?? countText }}
           <button v-if="counting" type="button" @click="cancelCount">{{ t("transfer.count_cancel") }}</button>
         </p>
         <p v-if="partial && !counting" class="muted">

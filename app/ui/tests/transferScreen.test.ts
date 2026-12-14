@@ -7,6 +7,7 @@ import type {
   CountStatus,
   PlanList,
   PreviewInfo,
+  PreviewWait,
   ReportSaved,
   TransferStatus,
 } from "../src/api/generated";
@@ -20,6 +21,8 @@ const reportSave = vi.fn<(...args: unknown[]) => Promise<ReportSaved>>();
 const countStart = vi.fn<(...args: unknown[]) => Promise<CountStatus>>();
 const countStatus = vi.fn<() => Promise<CountStatus>>();
 const countCancel = vi.fn<() => Promise<CountStatus>>();
+const previewWait = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve({ resume_at_ms: null }));
+const previewCancel = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve({ resume_at_ms: null }));
 const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
 vi.mock("../src/api/queries", () => ({
   chatSearch: () => Promise.resolve(recent),
@@ -34,6 +37,8 @@ vi.mock("../src/api/queries", () => ({
   deleteCancel: vi.fn(),
   preview: (...args: unknown[]) => preview(...args),
   planList: (...args: unknown[]) => planList(...args),
+  previewWait: () => previewWait(),
+  previewCancel: () => previewCancel(),
   reportSave: (...args: unknown[]) => reportSave(...args),
   // A new object per call, as the real transport makes: the same error twice must not look like a new one.
   toApiError: (e: unknown) => ({ ...(e as ApiError) }),
@@ -306,6 +311,42 @@ describe("TransferScreen errors", () => {
     return w;
   }
 
+  it("counts down a wait during a preview and offers to stop waiting", async () => {
+    const w = await mountPicked();
+    preview.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue({ resume_at_ms: Date.now() + 60_000 });
+    await w.find("#since").setValue("2024-01-01");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    const stop = w.findAll("button").find((b) => b.text() === "transfer.preview_wait_cancel");
+    await stop?.trigger("click");
+    expect(previewCancel).toHaveBeenCalled();
+    previewWait.mockResolvedValue({ resume_at_ms: null });
+    w.unmount();
+  });
+
+  it("counts down a wait during a count, with the count's cancel button", async () => {
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#since").setValue("2024-01-01");
+    await flushPromises();
+    const waits: CountStatus = {
+      chat: source.id,
+      state: "running",
+      read: 100,
+      expected: null,
+      message: null,
+      resume_at_ms: Date.now() + 60_000,
+    };
+    countStart.mockResolvedValue(waits);
+    countStatus.mockResolvedValue(waits);
+    await w.findAll("button").find((b) => b.text() === "transfer.count_all")?.trigger("click");
+    await flushPromises();
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    expect(w.get("[role=timer] button").text()).toBe("transfer.count_cancel");
+    w.unmount();
+  });
+
   it("shows how many messages are read instead of 0 of 0, and Pause is on", async () => {
     transferStatus.mockResolvedValue({ ...running, total: 0, done: 0, reading: 1200 });
     const w = mount(TransferScreen, { attachTo: document.body });
@@ -389,6 +430,7 @@ describe("TransferScreen errors", () => {
       read,
       expected: 1000,
       message: null,
+      resume_at_ms: null,
     });
     countStart.mockResolvedValue(status("running", 100));
     countStatus.mockResolvedValue(status("running", 400));
@@ -424,7 +466,14 @@ describe("TransferScreen errors", () => {
     await w.find("#max-messages").setValue("9");
     await w.find("#max-messages").trigger("change");
     await flushPromises();
-    const running = { chat: 1, state: "running", read: 100, expected: null, message: null } as const;
+    const running = {
+      chat: 1,
+      state: "running",
+      read: 100,
+      expected: null,
+      message: null,
+      resume_at_ms: null,
+    } as const;
     countStart.mockResolvedValue(running);
     countStatus.mockResolvedValue(running);
     await w

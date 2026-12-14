@@ -22,6 +22,7 @@ import type { MarkdownPage } from "./MarkdownPage";
 import type { PlanList } from "./PlanList";
 import type { PreviewInfo } from "./PreviewInfo";
 import type { PreviewRequest } from "./PreviewRequest";
+import type { PreviewWait } from "./PreviewWait";
 import type { ReportSaveRequest } from "./ReportSaveRequest";
 import type { ReportSaved } from "./ReportSaved";
 import type { SettingsInfo } from "./SettingsInfo";
@@ -47,6 +48,8 @@ export interface CommandMap {
   delete_run: { args: DeleteRequest; returns: DeleteResult };
   chat_overview: { args: ChatOverviewRequest; returns: ChatOverview };
   preview: { args: PreviewRequest; returns: PreviewInfo };
+  preview_wait: { args: void; returns: PreviewWait };
+  preview_cancel: { args: void; returns: PreviewWait };
   plan_list: { args: PreviewRequest; returns: PlanList };
   count_start: { args: CountRequest; returns: CountStatus };
   delete_status: { args: void; returns: DeleteStatus };
@@ -83,6 +86,8 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "delete_run",
   "chat_overview",
   "preview",
+  "preview_wait",
+  "preview_cancel",
   "plan_list",
   "count_start",
   "delete_status",

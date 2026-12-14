@@ -110,6 +110,12 @@ pub const COMMANDS: &[Command] = &[
     cmd!("preview", "PreviewRequest", "PreviewInfo", |app, v| {
         to_json(app.preview(&args(v)?)?)
     }),
+    cmd!("preview_wait", "void", "PreviewWait", |app, _v| {
+        to_json(app.preview_wait()?)
+    }),
+    cmd!("preview_cancel", "void", "PreviewWait", |app, _v| {
+        to_json(app.preview_cancel()?)
+    }),
     cmd!("plan_list", "PreviewRequest", "PlanList", |app, v| {
         to_json(app.plan_list(&args(v)?)?)
     }),
