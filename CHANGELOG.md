@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.33] - 2026-12-14
+
 ### Fixed
 
 - When Telegram asks to wait during a preview or "Count all", the app now shows a countdown and goes on by itself
