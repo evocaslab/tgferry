@@ -9,6 +9,7 @@ versioning: [SemVer](https://semver.org/).
 
 - The app says "Waiting for another operation to finish..." when a call is queued behind one that holds the
   connection to Telegram.
+- A page-by-page transfer says which part of the source chat it is reading.
 
 ### Fixed
 

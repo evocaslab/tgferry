@@ -197,6 +197,7 @@ fn idle() -> TransferStatus {
         wait_seconds: None,
         resume_at_ms: None,
         reading: None,
+        reading_page: None,
         message: None,
         kinds: Vec::new(),
         chunk: None,
@@ -323,6 +324,7 @@ fn from_progress(
         wait_seconds: None,
         resume_at_ms: None,
         reading: None,
+        reading_page: None,
         message: None,
         kinds: kind_progress(p),
         chunk: (p.chunk > 0).then(|| u32_of(p.chunk)),
@@ -1530,6 +1532,12 @@ impl App {
         }
     }
 
+    fn set_reading_page(&self, page: Option<u32>) {
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.status.reading_page = page;
+        }
+    }
+
     /// The thread of a transfer: runs it, gives the session back, then publishes the end state.
     fn run_transfer(&self, mut session: Box<dyn Session>, request: &TransferRequest) {
         let op = self.begin(Note::new(
@@ -1771,20 +1779,25 @@ impl App {
         let delay = self.inner.item_delay;
         let mut failed_seen = 0;
         let mut copy_told = false;
-        let (outcome, progress, _stats) = chunk::run(
+        let (outcome, progress, _stats) = chunk::run_watched(
             &job,
             account,
             &mut store,
             &mut ActivitySleeper::new(self, op),
             &self.inner.control,
-            &mut |p| {
-                self.note_new_failure(p, &mut failed_seen);
-                if p.forward_restricted && !copy_told {
-                    copy_told = true;
-                    self.note(op, activity::copy_instead());
+            &mut |event| match event {
+                chunk::Event::Progress(p) => {
+                    self.note_new_failure(p, &mut failed_seen);
+                    if p.forward_restricted && !copy_told {
+                        copy_told = true;
+                        self.note(op, activity::copy_instead());
+                    }
+                    self.set_status(from_progress(TransferState::Running, p, &ctx, &mut meter));
+                    std::thread::sleep(delay);
                 }
-                self.set_status(from_progress(TransferState::Running, p, &ctx, &mut meter));
-                std::thread::sleep(delay);
+                chunk::Event::Reading { page } => self.set_reading_page(Some(u32_of(page))),
+                chunk::Event::Read { .. } => self.set_reading_page(None),
+                chunk::Event::Destination => {}
             },
         )
         .map_err(|e| e.to_string())?;

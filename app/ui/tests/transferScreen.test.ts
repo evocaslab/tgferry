@@ -75,6 +75,7 @@ const running: TransferStatus = {
   wait_seconds: null,
   resume_at_ms: null,
   reading: null,
+  reading_page: null,
   message: null,
   kinds: [],
   chunk: null,
@@ -369,6 +370,17 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
     expect(w.get("[role=timer] button").text()).toBe("transfer.count_cancel");
+    w.unmount();
+  });
+
+  it("says which page a paged run is reading, only while it runs", async () => {
+    transferStatus.mockResolvedValue({ ...running, reading_page: 2 });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.reading_page");
+    transferStatus.mockResolvedValue({ ...running, state: "paused", reading_page: 2 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.text()).not.toContain("transfer.reading_page");
     w.unmount();
   });
 

@@ -722,6 +722,9 @@ onBeforeUnmount(() => {
         <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
         <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
       </template>
+      <p v-if="running && status.reading_page !== null" class="muted">
+        {{ t("transfer.reading_page", status.reading_page) }}
+      </p>
       <p v-if="status.chunk !== null" class="muted">
         {{
           status.chunks === null

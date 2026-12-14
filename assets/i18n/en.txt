@@ -166,6 +166,7 @@ transfer.state.failed = Stopped by an error
 transfer.progress = {0} of {1} items (an album counts as one)
 transfer.chunk = Part {0}
 transfer.chunk_of = Part {0} of about {1}
+transfer.reading_page = Reading part {0} of the source chat...
 transfer.phase.reading = Reading
 transfer.by_kind = Progress by type
 transfer.kind_progress = {0}: {1} of {2}

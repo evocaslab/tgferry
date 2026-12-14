@@ -79,6 +79,10 @@ resume_at_ms: number | null,
  */
 reading: number | null,
 /**
+ * The page of the source a page-by-page run is reading right now, from 1; nothing of it is sent before it is read.
+ */
+reading_page: number | null,
+/**
  * English detail of a failure.
  */
 message: string | null,

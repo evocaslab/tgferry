@@ -100,6 +100,7 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         wait_seconds: null,
         resume_at_ms: null,
         reading: null,
+        reading_page: null,
         message: null,
         kinds: [],
         chunk: null,
