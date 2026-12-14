@@ -955,10 +955,16 @@ fn a_flood_wait_on_search_is_its_own_coded_error() {
     });
     let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
     log_in(&app);
-    assert_eq!(
-        code_of(&app, "chat_search", json!({"query": ""})),
-        ErrorCode::FloodWait
-    );
+    // The search sits the wait out; a user who gives it up gets the coded error.
+    let asked = app.clone();
+    let search = std::thread::spawn(move || code_of(&asked, "chat_search", json!({"query": ""})));
+    let began = std::time::Instant::now();
+    while call(&app, "preview_wait", json!({}))["resume_at_ms"].is_null() {
+        assert!(began.elapsed() < Duration::from_secs(20), "no wait seen");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    call(&app, "preview_cancel", json!({}));
+    assert_eq!(search.join().expect("thread"), ErrorCode::FloodWait);
     assert_eq!(
         ids_of(&call(&app, "chat_search", json!({"query": ""}))).len(),
         5

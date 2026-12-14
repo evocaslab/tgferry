@@ -75,6 +75,7 @@ const running: TransferStatus = {
   wait_seconds: null,
   resume_at_ms: null,
   reading: null,
+  reading_page: null,
   message: null,
   kinds: [],
   chunk: null,
@@ -325,6 +326,31 @@ describe("TransferScreen errors", () => {
     w.unmount();
   });
 
+  it("counts down a wait while the list is read", async () => {
+    const w = await mountPicked();
+    planList.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue({ resume_at_ms: Date.now() + 60_000 });
+    await w.findAll("button").find((b) => b.text().includes("transfer.list.show"))?.trigger("click");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    previewWait.mockResolvedValue({ resume_at_ms: null });
+    w.unmount();
+  });
+
+  it("counts down a wait on the lookup that starts a count", async () => {
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#since").setValue("2024-01-01");
+    await flushPromises();
+    countStart.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue({ resume_at_ms: Date.now() + 60_000 });
+    await w.findAll("button").find((b) => b.text() === "transfer.count_all")?.trigger("click");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    previewWait.mockResolvedValue({ resume_at_ms: null });
+    w.unmount();
+  });
+
   it("counts down a wait during a count, with the count's cancel button", async () => {
     const w = await mountPicked();
     preview.mockResolvedValue({ ...counts, complete: false });
@@ -344,6 +370,17 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
     expect(w.get("[role=timer] button").text()).toBe("transfer.count_cancel");
+    w.unmount();
+  });
+
+  it("says which page a paged run is reading, only while it runs", async () => {
+    transferStatus.mockResolvedValue({ ...running, reading_page: 2 });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.reading_page");
+    transferStatus.mockResolvedValue({ ...running, state: "paused", reading_page: 2 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.text()).not.toContain("transfer.reading_page");
     w.unmount();
   });
 

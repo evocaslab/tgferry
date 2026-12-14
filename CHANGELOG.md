@@ -5,9 +5,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The app says "Waiting for another operation to finish..." when a call is queued behind one that holds the
+  connection to Telegram.
+- A page-by-page transfer says which part of the source chat it is reading.
+
 ### Fixed
 
 - Releases carry the Windows archive again (0.2.29 to 0.2.33 were published with the Linux one only).
+- A wait Telegram asks for during the chat search, the chat overview card, "Show list" or the start of "Count all"
+  is now counted down, can be cancelled and is followed by the answer, instead of an error.
 
 ## [0.2.33] - 2026-12-14
 

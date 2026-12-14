@@ -9,7 +9,10 @@ use tgferry_core::paths::AppPaths;
 use tgferry_core::traits::TransferError;
 
 use super::*;
-use crate::dto::{ContentType, CountRequest, CountState, CountStatus, PreviewRequest};
+use crate::dto::{
+    ChatOverviewRequest, ChatQuery, ContentType, CountRequest, CountState, CountStatus,
+    PreviewRequest,
+};
 use crate::session::{DemoSession, Factory};
 
 /// A logged-in demo account whose first history pages fail with `script`, one failure per page.
@@ -163,6 +166,103 @@ fn a_cancel_during_a_count_wait_ends_it_as_cancelled() {
         (end.state, end.resume_at_ms, end.message),
         (CountState::Cancelled, None, None)
     );
+}
+
+/// Like [`app`], but the failures go to the first calls of any kind (a chat lookup, the counters), not to history pages.
+fn app_any_call(dir: &std::path::Path, script: Vec<TransferError>) -> App {
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        fake.script.extend(script.iter().cloned());
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+fn query(text: &str) -> ChatQuery {
+    ChatQuery {
+        query: text.to_owned(),
+        all: None,
+    }
+}
+
+/// `call` in a thread, seen waiting, then answered without an error.
+fn waits_then_answers<T: Send + 'static>(
+    app: &App,
+    call: impl FnOnce(&App) -> Result<T, ApiError> + Send + 'static,
+) -> T {
+    let began = activity::now_ms();
+    let asked = app.clone();
+    let thread = std::thread::spawn(move || call(&asked));
+    assert!(waiting_preview(app) >= began + 2000);
+    let answer = thread
+        .join()
+        .expect("thread")
+        .expect("answered after the wait");
+    assert!(activity::now_ms() - began >= 2000);
+    assert!(texts(app).contains(&"activity.preview.continued".to_owned()));
+    answer
+}
+
+#[test]
+fn a_wait_during_the_list_is_counted_down_and_the_list_answers_after_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), flood(1));
+    let list = waits_then_answers(&app, |a| a.plan_list(&request()));
+    assert!(list.units > 0);
+}
+
+#[test]
+fn a_wait_during_the_overview_is_counted_down_and_the_card_answers_after_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app_any_call(dir.path(), flood(1));
+    let card = waits_then_answers(&app, |a| a.chat_overview(&ChatOverviewRequest { chat: 1 }));
+    assert!(card.total > 0);
+}
+
+#[test]
+fn a_wait_during_a_chat_search_is_counted_down_and_the_search_answers_after_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app_any_call(dir.path(), flood(1));
+    let found = waits_then_answers(&app, |a| a.chat_search(&query("")));
+    assert_ne!(found.chats, [], "the recent chats are listed");
+}
+
+#[test]
+fn a_wait_on_the_lookup_of_count_all_is_counted_down_and_the_count_starts_after_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app_any_call(dir.path(), flood(1));
+    waits_then_answers(&app, |a| a.count_start(&CountRequest { chat: 1 }));
+    app.wait_count();
+    assert_eq!(
+        app.count_status().expect("status").state,
+        CountState::Complete
+    );
+}
+
+#[test]
+fn a_newer_chat_search_takes_over_the_wait_and_does_not_ask_telegram_during_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app_any_call(dir.path(), flood(600));
+    let asked = app.clone();
+    let first = std::thread::spawn(move || asked.chat_search(&query("fam")));
+    waiting_preview(&app);
+    let asked = app.clone();
+    let second = std::thread::spawn(move || asked.chat_search(&query("old")));
+    // The superseded search gives up by itself; the newer one waits out the same time.
+    let error = first.join().expect("thread").expect_err("superseded");
+    assert_eq!(error.code, ErrorCode::FloodWait);
+    waiting_preview(&app);
+    assert!(!second.is_finished());
+    app.preview_cancel().expect("cancel");
+    second.join().expect("thread").expect_err("given up");
+    let seen = texts(&app)
+        .iter()
+        .filter(|t| *t == "activity.wait.count")
+        .count();
+    assert_eq!(seen, 1);
 }
 
 #[test]

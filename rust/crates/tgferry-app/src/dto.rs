@@ -664,6 +664,8 @@ pub struct TransferStatus {
     pub resume_at_ms: Option<i64>,
     /// While the source chat is being read, before anything is sent: messages read so far.
     pub reading: Option<u32>,
+    /// The page of the source a page-by-page run is reading right now, from 1; nothing of it is sent before it is read.
+    pub reading_page: Option<u32>,
     /// English detail of a failure.
     pub message: Option<String>,
     /// Messages done and planned per content type (empty before anything is planned).

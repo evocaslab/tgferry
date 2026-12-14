@@ -87,6 +87,19 @@ fn a_wait_is_counted_down_and_the_transfer_goes_on_by_itself() {
 }
 
 #[test]
+fn a_paged_run_names_the_page_it_is_reading() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[1]);
+    app.transfer_start(&request(None)).expect("start");
+    // The wait holds the read of the first page, so the step is there to be seen.
+    assert_eq!(until(&app, TransferState::Waiting).reading_page, Some(1));
+    app.wait_idle();
+    let end = status(&app);
+    assert_eq!(end.state, TransferState::Finished);
+    assert_eq!(end.reading_page, None);
+}
+
+#[test]
 fn a_finish_and_the_end_of_a_long_wait_are_notified() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = app(dir.path(), &[1]);

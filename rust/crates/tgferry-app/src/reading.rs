@@ -1,6 +1,8 @@
-//! A flood wait while a chat is read outside a transfer (a preview, "Count all"): counted down on screen, sat out
-//! without the session (other calls go on), cancellable, and then the same call is made again.
+//! A flood wait while a chat is read outside a transfer (the picker's search, the overview card, a preview, "Show
+//! list", "Count all"): counted down on screen, sat out without the session (other calls go on), cancellable, and
+//! then the same call is made again.
 
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use tgferry_core::backoff::{self, LONGEST_WAIT, Policy, RetryNotice, Sleeper};
@@ -52,6 +54,15 @@ impl PreviewWaits {
             }
         }
     }
+}
+
+/// The reads of one kind of which only the newest counts.
+#[derive(Debug, Default)]
+pub(super) struct Latest {
+    /// The number of the newest read.
+    asked: AtomicU64,
+    /// When the last wait Telegram gave this kind ends (Unix ms).
+    wait_until_ms: AtomicI64,
 }
 
 /// Sits out the waits of one read: publishes when each ends and returns early once the read is cancelled.
@@ -143,22 +154,66 @@ impl App {
         }
     }
 
-    /// Run the preview `call` of chat `from`; a flood wait it ends with is sat out and the call made again. `call`
-    /// takes the session itself, so nothing is held during a wait.
+    /// Run the preview `call` of chat `from` through [`App::read_through_waits`]; while another read waits, one that
+    /// has to read this history does not ask Telegram before that wait ends.
     pub(super) fn preview_through_waits<T>(
         &self,
         from: ChatId,
+        call: impl FnMut() -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let pending = lock(&self.inner.preview_waits)?.resume_at_ms;
+        let hold = match pending {
+            Some(at) if lock(&self.inner.histories)?.get(from).is_none() => Some(at),
+            _ => None,
+        };
+        self.read_through_waits(hold, &|| false, call)
+    }
+
+    /// Run a read of which only the newest counts (the chat search, the overview card): a newer one of the same
+    /// `group` ends the wait of an older one, and with `hold` does not ask Telegram before the time it gave.
+    pub(super) fn latest_through_waits<T>(
+        &self,
+        group: &Latest,
+        hold: bool,
         mut call: impl FnMut() -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
-        let (epoch, pending) = {
-            let waits = lock(&self.inner.preview_waits)?;
-            (waits.epoch, waits.resume_at_ms)
-        };
+        let mine = group.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        let until = group.wait_until_ms.load(Ordering::SeqCst);
+        let hold = (hold && until > activity::now_ms()).then_some(until);
+        let stale = || group.asked.load(Ordering::SeqCst) != mine;
+        self.read_through_waits(hold, &stale, || {
+            let result = call();
+            if let Err(ApiError {
+                wait_seconds: Some(seconds),
+                ..
+            }) = &result
+            {
+                let millis = (i64::from(*seconds) + 1) * 1000;
+                group
+                    .wait_until_ms
+                    .store(activity::now_ms() + millis, Ordering::SeqCst);
+            }
+            result
+        })
+    }
+
+    /// Run `call`; a flood wait it ends with is sat out and the call made again. `call` takes the session itself, so
+    /// nothing is held during a wait. With `hold` the first call waits until then. The wait ends early on a cancel or
+    /// once the read is `stale`.
+    pub(super) fn read_through_waits<T>(
+        &self,
+        hold: Option<i64>,
+        stale: &dyn Fn() -> bool,
+        mut call: impl FnMut() -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let epoch = lock(&self.inner.preview_waits)?.epoch;
         let cancelled = || {
-            self.inner
-                .preview_waits
-                .lock()
-                .map_or(true, |w| w.epoch != epoch)
+            stale()
+                || self
+                    .inner
+                    .preview_waits
+                    .lock()
+                    .map_or(true, |w| w.epoch != epoch)
         };
         let publish = |at| {
             if let Ok(mut waits) = self.inner.preview_waits.lock() {
@@ -166,10 +221,8 @@ impl App {
             }
         };
         let mut sleeper = ReadSleeper::new(self, None, &cancelled, &publish);
-        // Another preview is waiting and this one has to ask Telegram too: not before the time Telegram gave.
-        if let Some(at) = pending
-            && lock(&self.inner.histories)?.get(from).is_none()
-        {
+        // Another read is waiting and this one has to ask Telegram too: not before the time Telegram gave.
+        if let Some(at) = hold {
             let left = u64::try_from(at.saturating_sub(activity::now_ms())).unwrap_or(0);
             sleeper.sit_out(Duration::from_millis(left));
             if cancelled() {

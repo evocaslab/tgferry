@@ -6,6 +6,7 @@ import type { ApiError, ChatOverview, RecentMessage } from "../api/generated";
 import { chatOverview, toApiError } from "../api/queries";
 import { t } from "../i18n";
 import ErrorBox from "./ErrorBox.vue";
+import ReadWait from "./ReadWait.vue";
 
 const props = defineProps<{ chat: number }>();
 
@@ -50,6 +51,7 @@ watch(
 <template>
   <section class="overview" aria-labelledby="overview-title" :aria-busy="loading">
     <p id="overview-title" class="muted">{{ t("overview.title") }}</p>
+    <ReadWait :active="loading" />
     <p v-if="loading" class="muted" role="status">{{ t("common.loading") }}</p>
     <ErrorBox v-else-if="error" :error="error" :focus="false" />
     <template v-else-if="overview">

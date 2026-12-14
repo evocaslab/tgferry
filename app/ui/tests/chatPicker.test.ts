@@ -7,6 +7,8 @@ vi.mock("../src/api/queries", () => ({
   // A plain query is recorded as [q], a "search all my chats" one as [q, true].
   chatSearch: (q: string, all = false) => (all ? chatSearch(q, true) : chatSearch(q)),
   toApiError: (e: unknown) => ({ code: "internal", message: String(e) }),
+  previewWait: () => Promise.resolve({ resume_at_ms: Date.now() + 60_000 }),
+  previewCancel: () => Promise.resolve({ resume_at_ms: null }),
 }));
 vi.mock("../src/i18n", () => ({
   t: (key: string) => key,
@@ -53,6 +55,14 @@ describe("ChatPicker", () => {
       expect.stringContaining("Family"),
       expect.stringContaining("Work"),
     ]);
+  });
+
+  it("counts down Telegram's wait while a search is out", async () => {
+    chatSearch.mockReturnValue(new Promise(() => undefined));
+    const w = picker();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    w.unmount();
   });
 
   it("asks once after fast typing stops, not per keystroke", async () => {

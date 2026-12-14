@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import AppIcon, { type IconName } from "./AppIcon.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
+import ReadWait from "./ReadWait.vue";
 import { isPinned, pinnedFirst, togglePin } from "../pins";
 
 /** Wait this long after the last keystroke before asking the backend (FloodWait: no request per keystroke). */
@@ -227,6 +228,7 @@ onBeforeUnmount(() => clearTimeout(timer));
       <p :id="`${id}-heading`" class="muted picker-heading" role="status">
         {{ loading ? t("picker.searching") : heading }}
       </p>
+      <ReadWait :active="loading" />
       <ErrorBox v-if="error" :error="error" />
       <p v-else-if="result && shown.length === 0 && !loading" class="muted">{{ t("picker.empty") }}</p>
       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- one delegated arrow-key handler for the buttons inside; the list is not itself a control. Pinned by tests/chatPicker.test.ts and e2e/keyboard.spec.ts -->
