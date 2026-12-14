@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.34] - 2026-12-14
+
 ### Added
 
 - The app says "Waiting for another operation to finish..." when a call is queued behind one that holds the
