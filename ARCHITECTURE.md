@@ -89,7 +89,7 @@ shows the newest open one in the status bar and all of them in the activity pane
 ## Release flow
 
 `.github/workflows/app.yml` (workflow `app`): `gate` (the `just q-check` gate) on every change; `bundle-linux` on
-pushes to `main`, `v*` tags and manual runs; `bundle-windows` on `v*` tags (best effort); `auto-release` after a green
+pushes to `main`, `v*` tags and manual runs; `bundle-windows` on `v*` tags (its failure fails the run); `auto-release` after a green
 push to `main` that changed the app bumps the patch version and CHANGELOG (`just app-release-bump`), pushes the commit
 and the tag `vX.Y.Z` and starts the workflow on that tag; `release` publishes the archives with their `.sha256` and a
 build provenance attestation. Archives are portable and unsigned (`scripts/app-bundle.sh`).

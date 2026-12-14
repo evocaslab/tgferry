@@ -11,8 +11,8 @@
 # Caches: a v* tag run restores no cache (rust-cache lookup-only) and the pnpm store is never cached, so a release is
 # built from a clean state (zizmor cache-poisoning).
 # Only two jobs need GitHub-hosted runners:
-#   bundle-windows  v* tags, and dispatch with `windows: true`; best effort (continue-on-error) while the organization
-#                   has no hosted minutes: a release without the Windows archive still publishes the Linux one
+#   bundle-windows  v* tags, and dispatch with `windows: true`; its failure fails the run (best effort only in a private
+#                   copy, which may have no hosted minutes). The release publishes the Linux archive either way
 #   docker-check    dispatch with `docker: true` only (it needs Docker; locally: `just app-bundle-docker-check`)
 #
 # Releases happen on their own (job auto-release): a green push to main that changed the app since the last v* tag
@@ -144,9 +144,9 @@ jobs:
   bundle-windows:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.windows
     runs-on: windows-latest
-    # Best effort while the organization has no hosted minutes: a refused or failed job does not fail the run, and the
-    # release publishes whatever archives exist (the Linux one is required).
-    continue-on-error: true
+    # A public repository has free hosted minutes, so a failure here fails the run; the release still publishes the
+    # Linux archive (job release). A private copy may have no hosted minutes: there it stays best effort.
+    continue-on-error: ${{ github.event.repository.private }}
     timeout-minutes: 60
     defaults:
       run:
@@ -164,6 +164,16 @@ jobs:
             rust
             app/src-tauri
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
+      # The Windows image lost `unzip` (actions/runner-images#15504), which install-action needs; the image has 7z.
+      # Remove this step once the pinned install-action is v2.90.19 or newer (it falls back to 7z itself).
+      - name: unzip through 7z
+        run: |
+          if ! command -v unzip >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/shim"
+            printf '#!/bin/sh\n[ "$1" = -q ] && shift\nexec 7z x -y -bso0 -bsp0 "$@"\n' >"$RUNNER_TEMP/shim/unzip"
+            chmod +x "$RUNNER_TEMP/shim/unzip"
+            echo "$RUNNER_TEMP/shim" >>"$GITHUB_PATH"
+          fi
       - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
         with:
           tool: just,tauri-cli@2
@@ -278,8 +288,8 @@ jobs:
           GH_BIN: ${{ steps.gh.outputs.bin }}
         run: '"$GH_BIN" workflow run app.yml --ref "$TAG"'
 
-  # On a v* tag: publish the archives. The Linux archive is required; the Windows one is attached when its best-effort
-  # job produced it.
+  # On a v* tag: publish the archives. The Linux archive is required; the Windows one is attached when its job produced
+  # it (a failed Windows job turns the run red but does not hold the Linux release back).
   release:
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v')
@@ -315,7 +325,7 @@ jobs:
           done
           ls tgferry-*-linux-x86_64.tar.gz >/dev/null
           if ! ls tgferry-*-windows-x86_64.zip >/dev/null 2>&1; then
-            echo "::warning::No Windows archive (the best-effort Windows job did not produce one): Linux only."
+            echo "::warning::No Windows archive (the Windows job did not produce one): Linux only."
           fi
           echo "$n archives checked"
       # Build provenance (SLSA, Sigstore) per archive; check with `gh attestation verify <file> --repo <owner/repo>`.
