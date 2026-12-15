@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.35] - 2026-12-15
+
+### Changed
+
+- chore(deps): bump the minor-and-patch group across 1 directory with 7 updates (b6d01ae)
+
 ## [0.2.34] - 2026-12-14
 
 ### Added
