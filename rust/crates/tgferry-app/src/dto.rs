@@ -652,6 +652,8 @@ pub struct TransferStatus {
     pub bytes_done: u64,
     /// Bytes of the whole plan.
     pub bytes_total: u64,
+    /// The file being fetched or sent right now, when the client can tell.
+    pub file: Option<FileProgress>,
     /// Seconds since this run started moving.
     pub elapsed_seconds: u32,
     /// Bytes per second of this run (0 until the first item).
@@ -678,6 +680,17 @@ pub struct TransferStatus {
     pub waits_last_hour: u32,
     /// Those waits are repeated or long enough to warn that the account is at risk.
     pub at_risk: bool,
+}
+
+/// How far the bytes of the file being moved are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileProgress {
+    /// Sending to the destination; `false` while fetching from the source.
+    pub uploading: bool,
+    /// Bytes moved so far.
+    pub done: u64,
+    /// Bytes of the file (0 when unknown).
+    pub total: u64,
 }
 
 /// How far one content type is.

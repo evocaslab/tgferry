@@ -683,8 +683,12 @@ fn paged(
         }
         chunk::Event::Progress(p) => {
             screen.count(format_args!(
-                "page {}: {}/{} units done so far, {} failed",
-                p.chunk, p.done, p.total, p.failed
+                "page {}: {}/{} units done so far, {} failed{}",
+                p.chunk,
+                p.done,
+                p.total,
+                p.failed,
+                file_note(p)
             ));
         }
     };
@@ -726,6 +730,18 @@ fn paged(
         stats.max_resident
     )?;
     Ok(())
+}
+
+/// The file in flight, for the end of a count line; empty between files.
+fn file_note(p: &transfer::Progress) -> String {
+    p.file.map_or_else(String::new, |f| {
+        let verb = if f.upload { "sending" } else { "fetching" };
+        let percent = f.done.saturating_mul(100).checked_div(f.total);
+        percent.map_or_else(
+            || format!(", {verb} a file: {} bytes", f.done),
+            |percent| format!(", {verb} a file: {percent} % of {} bytes", f.total),
+        )
+    })
 }
 
 /// The plan line: what moves, by which method, and what was left out.
@@ -789,7 +805,13 @@ fn execute(
     };
     screen.line(format_args!("moving {} units...", plan.entries.len()));
     let count = |p: &transfer::Progress| {
-        format!("  {}/{} units done, {} failed", p.done, p.total, p.failed)
+        format!(
+            "  {}/{} units done, {} failed{}",
+            p.done,
+            p.total,
+            p.failed,
+            file_note(p)
+        )
     };
     let mut current = false;
     let (outcome, progress) = transfer::run(&job, account, store, sleeper, &STOP, &mut |p| {

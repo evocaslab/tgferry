@@ -14,7 +14,7 @@ use crate::model::{
     is_member,
 };
 use crate::overview::{ChatCounts, HistoryPage};
-use crate::traits::{Account, CallResult, TransferError, page_of};
+use crate::traits::{Account, CallResult, FileBytes, TransferError, page_of};
 
 /// A fake login: any phone with 5 or more characters; code `00000` is wrong, code `22222` asks for the 2FA password,
 /// which is `demo`; every other code logs in.
@@ -156,6 +156,8 @@ pub struct FakeAccount {
     pub history_script: VecDeque<TransferError>,
     /// Forwarding any of these messages fails: it cannot be copied.
     pub unforwardable: BTreeSet<MessageId>,
+    /// Tell byte progress (half, then all) of each download and upload.
+    pub report_bytes: bool,
     /// Sends the account accepted.
     pub sent: Vec<Sent>,
     /// Chats whose forward is refused (as `restrict saving content` does).
@@ -469,6 +471,31 @@ impl Account for FakeAccount {
         Ok(vec![0; usize::try_from(message.size).unwrap_or(0)])
     }
 
+    fn download_watched(
+        &mut self,
+        message: &Message,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<Vec<u8>> {
+        let data = self.download(message)?;
+        if self.report_bytes {
+            tell_halves(false, message.size, watch);
+        }
+        Ok(data)
+    }
+
+    fn send_copy_watched(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
+        if self.report_bytes {
+            tell_halves(true, message.size, watch);
+        }
+        self.send_copy(message, data, to)
+    }
+
     fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
         self.scripted()?;
         if messages.iter().any(|m| self.unforwardable.contains(m)) {
@@ -534,5 +561,16 @@ impl Account for FakeAccount {
                 .collect(),
         });
         Ok(())
+    }
+}
+
+/// Byte progress as a fake tells it.
+fn tell_halves(upload: bool, total: u64, watch: &mut dyn FnMut(FileBytes)) {
+    for done in [total / 2, total] {
+        watch(FileBytes {
+            upload,
+            done,
+            total,
+        });
     }
 }

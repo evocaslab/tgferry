@@ -10,7 +10,7 @@ use crate::backoff::{Policy, RetryNotice, RetryReason, Sleeper, retry};
 use crate::model::{ChatId, ContentKind, Message, MessageId};
 use crate::plan::{CopyPlan, Method, PlanEntry};
 use crate::resume::{Failure, ResumeStore, State, StoreError};
-use crate::traits::{Account, CallResult, TransferError};
+use crate::traits::{Account, CallResult, FileBytes, TransferError};
 
 /// Writes the state before a flood wait: the wait may be an hour, and an app closed during it must not forget what
 /// was already moved.
@@ -137,6 +137,10 @@ pub struct Progress {
     /// it once; not part of the JSON summary.
     #[serde(skip)]
     pub forward_restricted: bool,
+    /// The bytes of the file being moved, told between two items; `None` in the report of a handled item. Not part
+    /// of the JSON summary.
+    #[serde(skip)]
+    pub file: Option<FileBytes>,
 }
 
 /// How a run ended.
@@ -244,12 +248,19 @@ pub fn run(
             state: &state,
             failed: None,
         };
+        let before = progress;
         let result = copy_one(
             entry,
             job,
             account,
             &mut saving,
             &mut progress.forward_restricted,
+            &mut |file| {
+                on_progress(&Progress {
+                    file: Some(file),
+                    ..before
+                });
+            },
         );
         if let Some(e) = saving.failed {
             return Err(e.into());
@@ -278,23 +289,7 @@ pub fn run(
                 store.save(&state)?;
                 return Err(RunError::Fatal(message));
             }
-            Err(other) => {
-                progress.failed += 1;
-                progress.last_failure = Some((entry.first().id, reason(&other)));
-                tracing::warn!(
-                    message = entry.first().id,
-                    reason = reason(&other),
-                    "an item failed for good"
-                );
-                // Every item of a failed album is listed: none was sent, the next run retries the whole album.
-                for m in &entry.items {
-                    state.failed.push(Failure {
-                        chat: m.chat,
-                        message: m.id,
-                        reason: reason(&other).to_owned(),
-                    });
-                }
-            }
+            Err(other) => record_failure(entry, &other, &mut progress, &mut state),
         }
         on_progress(&progress);
         since_save += 1;
@@ -305,6 +300,30 @@ pub fn run(
     }
     store.save(&state)?;
     Ok((Outcome::Finished, progress))
+}
+
+/// Count one item that failed for good and list it in the state.
+fn record_failure(
+    entry: &PlanEntry,
+    error: &TransferError,
+    progress: &mut Progress,
+    state: &mut State,
+) {
+    progress.failed += 1;
+    progress.last_failure = Some((entry.first().id, reason(error)));
+    tracing::warn!(
+        message = entry.first().id,
+        reason = reason(error),
+        "an item failed for good"
+    );
+    // Every item of a failed album is listed: none was sent, the next run retries the whole album.
+    for m in &entry.items {
+        state.failed.push(Failure {
+            chat: m.chat,
+            message: m.id,
+            reason: reason(error).to_owned(),
+        });
+    }
 }
 
 fn reason(e: &TransferError) -> &'static str {
@@ -324,6 +343,7 @@ fn copy_one(
     account: &mut dyn Account,
     sleeper: &mut dyn Sleeper,
     restricted: &mut bool,
+    watch: &mut dyn FnMut(FileBytes),
 ) -> CallResult<Method> {
     let item = entry.first();
     let ids: Vec<_> = entry.items.iter().map(|m| m.id).collect();
@@ -347,15 +367,19 @@ fn copy_one(
         // Download everything first: a failure here sends nothing, so no half album reaches the destination.
         let mut files = Vec::with_capacity(entry.items.len());
         for m in &entry.items {
-            let data = retry(&job.policy, sleeper, || account.download(m))?;
+            let data = retry(&job.policy, sleeper, || account.download_watched(m, watch))?;
             files.push((m.clone(), data));
         }
-        retry(&job.policy, sleeper, || account.send_album(&files, job.to))?;
+        retry(&job.policy, sleeper, || {
+            account.send_album_watched(&files, job.to, watch)
+        })?;
         return Ok(Method::Reupload);
     }
-    let data = retry(&job.policy, sleeper, || account.download(item))?;
+    let data = retry(&job.policy, sleeper, || {
+        account.download_watched(item, watch)
+    })?;
     retry(&job.policy, sleeper, || {
-        account.send_copy(item, data.clone(), job.to)
+        account.send_copy_watched(item, data.clone(), job.to, watch)
     })?;
     Ok(Method::Reupload)
 }

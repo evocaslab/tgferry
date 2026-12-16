@@ -24,6 +24,7 @@ export type { DeleteRequest } from "./DeleteRequest";
 export type { DeleteResult } from "./DeleteResult";
 export type { DeleteStatus } from "./DeleteStatus";
 export type { ErrorCode } from "./ErrorCode";
+export type { FileProgress } from "./FileProgress";
 export type { FoundBy } from "./FoundBy";
 export type { KindCount } from "./KindCount";
 export type { KindProgress } from "./KindProgress";

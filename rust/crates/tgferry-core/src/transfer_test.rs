@@ -492,3 +492,25 @@ fn a_group_cut_by_the_date_range_is_moved_whole_or_not_at_all() {
         .sum();
     assert_eq!(moved as u64, plan.messages());
 }
+
+#[test]
+fn a_copied_file_reports_its_bytes_between_the_items() {
+    let mut a = account();
+    a.report_bytes = true;
+    let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    let mut seen = Vec::new();
+    run(
+        &job(&plan),
+        &mut a,
+        &mut MemoryStore::default(),
+        &mut RecordingSleeper::default(),
+        &Control::new(),
+        &mut |p| seen.push(p.file),
+    )
+    .expect("run");
+    let files: Vec<_> = seen.iter().flatten().collect();
+    assert!(files.iter().any(|f| !f.upload && f.done < f.total));
+    assert!(files.iter().any(|f| f.upload && f.done == f.total));
+    // A handled item is reported without a file.
+    assert_eq!(seen.last(), Some(&None));
+}

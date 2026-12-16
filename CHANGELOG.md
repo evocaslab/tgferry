@@ -5,6 +5,15 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A large file shows how far its download and upload are, in the app and in the command line.
+
+### Fixed
+
+- In the command line, Ctrl+C now also stops the reading of a chat's history, `list --counts` and a paged
+  `--dry-run`, not only a running copy.
+
 ## [0.2.38] - 2026-12-16
 
 ### Fixed

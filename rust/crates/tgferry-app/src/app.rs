@@ -40,10 +40,10 @@ use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
     ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
     ContentType, CountRequest, CountState, CountStatus, CredentialsInfo, CredentialsSave,
-    DeleteStatus, ErrorCode, FoundBy, KindCount, KindProgress, KindRow, Lang, LoginPhone,
-    LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
-    ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
-    TransferStatus,
+    DeleteStatus, ErrorCode, FileProgress, FoundBy, KindCount, KindProgress, KindRow, Lang,
+    LoginPhone, LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest,
+    RecentMessage, ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest,
+    TransferState, TransferStatus,
 };
 use crate::histories::Histories;
 use crate::rate::Meter;
@@ -190,6 +190,7 @@ fn idle() -> TransferStatus {
         skipped_present: 0,
         already_done: 0,
         bytes_done: 0,
+        file: None,
         bytes_total: 0,
         elapsed_seconds: 0,
         speed_bps: 0,
@@ -313,6 +314,7 @@ fn from_progress(
         skipped_present: ctx.skipped.present,
         already_done: u32_of(p.already),
         bytes_done: p.bytes_done,
+        file: None,
         bytes_total: ctx.bytes_total,
         elapsed_seconds: u32_of(elapsed.as_secs()),
         speed_bps,
@@ -1533,6 +1535,22 @@ impl App {
         }
     }
 
+    /// A report about the file in flight only touches that part of the status: it is not a handled item. Says whether
+    /// this was one.
+    fn set_file(&self, p: &Progress) -> bool {
+        let Some(file) = p.file else {
+            return false;
+        };
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.status.file = Some(FileProgress {
+                uploading: file.upload,
+                done: file.done,
+                total: file.total,
+            });
+        }
+        true
+    }
+
     fn set_reading_page(&self, page: Option<u32>) {
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.status.reading_page = page;
@@ -1689,6 +1707,9 @@ impl App {
             &mut ActivitySleeper::new(self, op),
             &self.inner.control,
             &mut |p| {
+                if self.set_file(p) {
+                    return;
+                }
                 self.note_new_failure(p, &mut failed_seen);
                 if p.forward_restricted && !copy_told {
                     copy_told = true;
@@ -1788,6 +1809,9 @@ impl App {
             &self.inner.control,
             &mut |event| match event {
                 chunk::Event::Progress(p) => {
+                    if self.set_file(p) {
+                        return;
+                    }
                     self.note_new_failure(p, &mut failed_seen);
                     if p.forward_restricted && !copy_told {
                         copy_told = true;

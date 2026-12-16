@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::chunk::{MessagePage, Query};
 use crate::model::{ChatId, ChatInfo, ContentFilter, ContentStats, Message, MessageId};
 use crate::overview::{ChatCounts, HistoryPage, Peek};
-use crate::traits::{Account, CallResult, TransferError};
+use crate::traits::{Account, CallResult, FileBytes, TransferError};
 
 /// Successes in a row after which an interval shrinks by a fifth.
 pub const CALM: u32 = 20;
@@ -254,6 +254,37 @@ impl<C: Clock> Account for Paced<'_, C> {
     fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
             self.inner.send_album(items, to)
+        })
+    }
+
+    fn download_watched(
+        &mut self,
+        message: &Message,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<Vec<u8>> {
+        self.inner.download_watched(message, watch)
+    }
+
+    fn send_copy_watched(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
+        paced(&mut self.send, &mut self.clock, || {
+            self.inner.send_copy_watched(message, data, to, watch)
+        })
+    }
+
+    fn send_album_watched(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
+        paced(&mut self.send, &mut self.clock, || {
+            self.inner.send_album_watched(items, to, watch)
         })
     }
 }
