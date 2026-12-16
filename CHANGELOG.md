@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.38] - 2026-12-16
+
 ### Fixed
 
 - Closing the app (or a crash) in the middle of a transfer, or after a Pause, now leaves a transfer you can Resume
