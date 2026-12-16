@@ -23,20 +23,17 @@ describe("CopyButton", () => {
     vi.useFakeTimers();
     const w = mount(CopyButton, { props: { text: "-1001234", what: "chat id" } });
     expect(w.find("button").text()).toContain("copy.label");
-    expect(w.find("button").text()).toContain("chat id");
+    expect(w.get("button").attributes("aria-label")).toContain("chat id");
     await w.get("button").trigger("click");
     await flushPromises();
     expect(write).toHaveBeenCalledWith("-1001234");
-    expect(w.get("button").text()).toContain("common.copied");
-    const live = w.get("[aria-live='polite']");
-    expect(live.attributes("role")).toBe("status");
-    expect(live.text()).toBe("common.copied");
+    const live = w.get("[role='status']");
+    expect(live.text()).toBe("Copied");
     vi.advanceTimersByTime(1499);
     await flushPromises();
-    expect(w.get("button").text()).toContain("common.copied");
+    expect(live.text()).toBe("Copied");
     vi.advanceTimersByTime(2);
     await flushPromises();
-    expect(w.get("button").text()).toContain("copy.label");
     expect(live.text()).toBe("");
     w.unmount();
   });
@@ -63,7 +60,7 @@ describe("CopyButton", () => {
     await w.get("button").trigger("click");
     await flushPromises();
     expect(exec).toHaveBeenCalledWith("copy");
-    expect(w.get("button").text()).toContain("common.copied");
+    expect(w.get("[role='status']").text()).toBe("Copied");
     w.unmount();
   });
 
@@ -73,8 +70,7 @@ describe("CopyButton", () => {
     const w = mount(CopyButton, { props: { text: "nope" } });
     await w.get("button").trigger("click");
     await flushPromises();
-    expect(w.get("[aria-live='polite']").text()).toBe("copy.failed");
-    expect(w.get("button").text()).not.toContain("common.copied");
+    expect(w.get("[role='status']").text()).toContain("Could not copy");
     w.unmount();
   });
 });
