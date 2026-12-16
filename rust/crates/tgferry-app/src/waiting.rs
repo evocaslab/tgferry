@@ -192,7 +192,12 @@ impl App {
     }
 
     /// Keep the waiting transfer of the slot on disk.
-    fn keep(&self, request: Option<&TransferRequest>, status: &TransferStatus, auto: bool) {
+    pub(super) fn keep(
+        &self,
+        request: Option<&TransferRequest>,
+        status: &TransferStatus,
+        auto: bool,
+    ) {
         if let Some(request) = request {
             let waiting = Pending {
                 request: request.clone(),
@@ -237,7 +242,8 @@ impl App {
             slot.status.state = TransferState::Running;
             slot.status.wait_seconds = None;
             slot.status.resume_at_ms = None;
-            self.forget_waiting();
+            // Running again: still saved, so a close during the run can be resumed.
+            self.keep(slot.request.as_ref(), &slot.status, false);
         }
         self.note(
             op,
@@ -274,7 +280,12 @@ impl App {
             return;
         }
         if status.state != TransferState::FloodWait {
-            self.forget_waiting();
+            if status.state == TransferState::Paused {
+                // A pause is not an end: the request stays for Resume, also after a restart.
+                self.keep(slot.request.as_ref(), &status, false);
+            } else {
+                self.forget_waiting();
+            }
             self.note(op, activity::transfer_end(&status));
             slot.status = status;
             return;
@@ -368,9 +379,26 @@ impl App {
 
     /// At start: bring back the transfer that was waiting when the app closed.
     pub(super) fn restore_waiting(&self) {
-        let Some(saved) = pending::load(&self.pending_file()) else {
-            return;
+        let saved = match pending::load_checked(&self.pending_file()) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => return,
+            Err(why) => {
+                // Kept aside, never overwritten or removed by a later run; the user is told.
+                pending::set_aside(&self.pending_file());
+                let key = match why {
+                    pending::Rejected::Unreadable => "activity.wait.unreadable",
+                    pending::Rejected::Newer(_) => "activity.wait.newer",
+                };
+                self.single(Note::new(ActivityKind::Transfer, ActivityPhase::Retry, key));
+                return;
+            }
         };
+        let mut saved = saved;
+        if saved.status.state == TransferState::Running {
+            // The app was closed in the middle of a run: offer Resume, never start by itself.
+            saved.status.state = TransferState::Paused;
+            saved.auto = false;
+        }
         let resume_at = saved.status.resume_at_ms;
         let seconds = u32_of(saved.status.wait_seconds.unwrap_or(0));
         let Ok(mut slot) = self.inner.transfer.lock() else {

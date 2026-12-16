@@ -74,6 +74,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.wait.over",
     "activity.wait.cancelled",
     "activity.wait.restored",
+    "activity.wait.unreadable",
+    "activity.wait.newer",
     "activity.transfer.pause_request",
     "activity.transfer.pause_asked",
     "activity.transfer.reset",

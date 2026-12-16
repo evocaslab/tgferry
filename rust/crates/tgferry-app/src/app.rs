@@ -1473,7 +1473,8 @@ impl App {
         slot.busy = true;
         slot.cancel = false;
         slot.round += 1;
-        self.forget_waiting();
+        // Saved while it runs: closing the app or a crash leaves a transfer the next start offers to resume.
+        self.keep(slot.request.as_ref(), &slot.status, false);
         let app = self.clone();
         let request = request.clone();
         slot.handle = Some(std::thread::spawn(move || {
