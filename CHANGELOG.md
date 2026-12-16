@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.37] - 2026-12-16
+
 ### Changed
 
 - The shared UI kit is now v0.69.1; copy buttons use the shared one (same look and keys, the "Copied" status is read
