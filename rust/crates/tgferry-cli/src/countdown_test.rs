@@ -116,3 +116,35 @@ fn a_retry_after_a_temporary_failure_is_said() {
         "temporary failure (attempt 1 of 6): trying again in 0:02\n"
     );
 }
+
+#[test]
+fn ctrl_c_cuts_a_flood_wait_short_and_the_call_is_not_repeated() {
+    let stop = Control::new();
+    let mut slept = Duration::ZERO;
+    let mut said = Vec::new();
+    let mut calls = 0;
+    let result = {
+        let mut pause = |d: Duration| {
+            slept += d;
+            // The user presses Ctrl+C three seconds into a ten-minute wait.
+            if slept >= Duration::from_secs(3) {
+                stop.request_stop();
+            }
+        };
+        let screen = Screen::new(&mut said, false, &Instant::now);
+        let mut countdown =
+            Countdown::new(&screen, WaitLog::default(), &mut pause).with_stop(&stop);
+        tgferry_core::backoff::retry(&continuing(), &mut countdown, || {
+            calls += 1;
+            Err::<(), _>(tgferry_core::traits::TransferError::FloodWait { seconds: 600 })
+        })
+    };
+    assert!(result.is_err(), "the wait was given up, not waited out");
+    assert_eq!(calls, 1, "a cut wait never turns into an early request");
+    assert!(slept < Duration::from_secs(10), "{slept:?}");
+    let text = String::from_utf8(said).expect("utf8");
+    assert!(
+        text.contains("stopped while waiting for Telegram"),
+        "{text}"
+    );
+}
