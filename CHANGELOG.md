@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.39] - 2026-12-16
+
 ### Added
 
 - A large file shows how far its download and upload are, in the app and in the command line.
