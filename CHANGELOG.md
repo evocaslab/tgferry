@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- CLI: Ctrl+C now stops a copy gracefully, also in the middle of a Telegram wait: the first press finishes the current
+  item and saves the state (a rerun goes on), the second quits at once.
+
 ## [0.2.35] - 2026-12-15
 
 ### Changed

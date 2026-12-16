@@ -17,6 +17,7 @@ mtproto = ["tgferry-core/mtproto"]
 
 [dependencies]
 clap.workspace = true
+ctrlc.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true
 tgferry-core.workspace = true

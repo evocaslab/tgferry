@@ -53,8 +53,10 @@ pub struct Control {
 impl Control {
     /// A control that does not ask to stop.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+        }
     }
 
     /// Ask the loop to stop after the current item.
