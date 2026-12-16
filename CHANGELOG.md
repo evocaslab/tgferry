@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing the app (or a crash) in the middle of a transfer, or after a Pause, now leaves a transfer you can Resume
+  after the restart. The saved files carry a format version and are flushed to disk; an unreadable or newer saved
+  transfer is reported and kept aside instead of being dropped.
+
 ## [0.2.37] - 2026-12-16
 
 ### Changed

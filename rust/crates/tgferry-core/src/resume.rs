@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ pub struct Failure {
     /// Short machine reason (`expired`, `transient`, `fatal`).
     pub reason: String,
 }
+
+/// The format of the state file. 0 is the first one, written without a `version` key.
+pub const FORMAT: u32 = 1;
 
 /// The persisted state of one transfer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +67,14 @@ pub enum StoreError {
         /// Cause.
         source: serde_json::Error,
     },
+    /// The file was written by a newer release; it is kept untouched.
+    #[error("{path}: written by a newer release (format {version}, this one reads up to {FORMAT})")]
+    Newer {
+        /// File involved.
+        path: PathBuf,
+        /// Its format.
+        version: u32,
+    },
 }
 
 /// A JSON file; written to `<file>.tmp` and renamed, so a crash leaves the old state intact.
@@ -88,10 +100,24 @@ impl FileStore {
 impl ResumeStore for FileStore {
     fn load(&self) -> Result<State, StoreError> {
         match fs::read_to_string(&self.path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|source| StoreError::Parse {
-                path: self.path.clone(),
-                source,
-            }),
+            Ok(text) => {
+                let parse = |source| StoreError::Parse {
+                    path: self.path.clone(),
+                    source,
+                };
+                let value: serde_json::Value = serde_json::from_str(&text).map_err(parse)?;
+                let version = value
+                    .get("version")
+                    .and_then(serde_json::Value::as_u64)
+                    .map_or(0, |v| u32::try_from(v).unwrap_or(u32::MAX));
+                if version > FORMAT {
+                    return Err(StoreError::Newer {
+                        path: self.path.clone(),
+                        version,
+                    });
+                }
+                serde_json::from_value(value).map_err(parse)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
             Err(source) => Err(StoreError::Io {
                 path: self.path.clone(),
@@ -109,11 +135,19 @@ impl ResumeStore for FileStore {
             fs::create_dir_all(dir).map_err(io)?;
         }
         let tmp = self.path.with_extension("json.tmp");
-        let text = serde_json::to_string(state).map_err(|source| StoreError::Parse {
+        let parse = |source| StoreError::Parse {
             path: self.path.clone(),
             source,
-        })?;
-        fs::write(&tmp, text).map_err(io)?;
+        };
+        let mut value = serde_json::to_value(state).map_err(parse)?;
+        if let Some(map) = value.as_object_mut() {
+            map.insert("version".into(), FORMAT.into());
+        }
+        let text = serde_json::to_string(&value).map_err(parse)?;
+        let mut file = fs::File::create(&tmp).map_err(io)?;
+        file.write_all(text.as_bytes()).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        drop(file);
         fs::rename(&tmp, &self.path).map_err(io)
     }
 }
@@ -168,6 +202,44 @@ mod tests {
         store.save(&state).expect("save");
         assert_eq!(store.load().expect("load"), state);
         assert!(!dir.path().join("sub/state.json.tmp").exists());
+    }
+
+    #[test]
+    fn a_file_of_the_previous_release_has_no_version_and_loads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        // The previous release wrote the state fields and no `version` key.
+        let mut written = State {
+            destination: Some(5),
+            ..State::default()
+        };
+        written.done.insert((1, 10));
+        let old = serde_json::to_string(&written).expect("json");
+        assert!(!old.contains("version"));
+        fs::write(&path, old).expect("write");
+        let state = FileStore::new(&path).load().expect("load");
+        assert_eq!(state.destination, Some(5));
+        assert!(state.done.contains(&(1, 10)));
+    }
+
+    #[test]
+    fn a_saved_file_carries_the_version() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        FileStore::new(&path).save(&State::default()).expect("save");
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(text.contains(&format!("\"version\":{FORMAT}")), "{text}");
+    }
+
+    #[test]
+    fn a_newer_file_is_refused_and_left_untouched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        let newer = format!(r#"{{"version":{},"destination":5}}"#, FORMAT + 1);
+        fs::write(&path, &newer).expect("write");
+        let err = FileStore::new(&path).load().expect_err("must fail");
+        assert!(matches!(err, StoreError::Newer { .. }), "{err}");
+        assert_eq!(fs::read_to_string(&path).expect("read"), newer);
     }
 
     #[test]

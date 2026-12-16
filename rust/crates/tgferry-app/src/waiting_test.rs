@@ -9,7 +9,7 @@ use tgferry_core::paths::AppPaths;
 use tgferry_core::traits::TransferError;
 
 use super::*;
-use crate::dto::ContentType;
+use crate::dto::{ActivitySince, ContentType};
 use crate::session::{DemoSession, Factory};
 
 /// A logged-in demo account whose first search pages fail with a wait of each of `waits` seconds.
@@ -203,6 +203,107 @@ fn after_a_restart_a_wait_that_is_over_goes_on_without_a_click() {
     assert_eq!(end.state, TransferState::Finished, "{:?}", end.message);
     assert_eq!(end.done, end.total);
     assert!(!app.pending_file().exists());
+}
+
+/// Put `content` where the saved transfer lives, as an older or newer release would have left it.
+fn write_raw(app: &App, content: &str) {
+    let file = app.pending_file();
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    std::fs::write(file, content).expect("write");
+}
+
+#[test]
+fn a_run_closed_in_the_middle_is_offered_for_resume_and_does_not_start_by_itself() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seed = app(dir.path(), &[]);
+    let saved = Pending {
+        request: request(None),
+        status: TransferStatus {
+            state: TransferState::Running,
+            ..idle()
+        },
+        auto: false,
+    };
+    pending::save(&seed.pending_file(), &saved);
+
+    let app = app(dir.path(), &[]);
+    let restored = status(&app);
+    assert_eq!(restored.state, TransferState::Paused);
+    let started = app.transfer_resume().expect("resume is offered");
+    assert_eq!(started.state, TransferState::Running);
+    app.wait_idle();
+    let end = status(&app);
+    assert_eq!(end.state, TransferState::Finished, "{:?}", end.message);
+    assert!(!app.pending_file().exists());
+}
+
+#[test]
+fn a_started_run_is_saved_until_it_ends() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[1]);
+    app.transfer_start(&request(None)).expect("start");
+    let saved = pending::load(&app.pending_file()).expect("saved while it runs");
+    assert_eq!(saved.request, request(None));
+    app.wait_idle();
+    assert!(!app.pending_file().exists());
+}
+
+#[test]
+fn a_file_without_a_version_from_the_previous_release_loads() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seed = app(dir.path(), &[]);
+    let saved = Pending {
+        request: request(None),
+        status: flood_end(30),
+        auto: false,
+    };
+    let mut value = serde_json::to_value(&saved).expect("json");
+    assert!(value.get("version").is_none());
+    value["auto"] = false.into();
+    write_raw(&seed, &value.to_string());
+    assert_eq!(pending::load(&seed.pending_file()), Some(saved));
+}
+
+#[test]
+fn a_saved_file_carries_the_version() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seed = app(dir.path(), &[]);
+    let saved = Pending {
+        request: request(None),
+        status: flood_end(30),
+        auto: false,
+    };
+    pending::save(&seed.pending_file(), &saved);
+    let text = std::fs::read_to_string(seed.pending_file()).expect("read");
+    assert!(
+        text.contains(&format!("\"version\":{}", pending::FORMAT)),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_unreadable_or_newer_file_is_reported_and_kept_aside() {
+    let newer = format!(r#"{{"version":{}}}"#, pending::FORMAT + 1);
+    for (content, said) in [
+        ("{not json", "activity.wait.unreadable"),
+        (newer.as_str(), "activity.wait.newer"),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let seed = app(dir.path(), &[]);
+        write_raw(&seed, content);
+
+        let app = app(dir.path(), &[]);
+        assert_eq!(status(&app).state, TransferState::Idle);
+        let kept = seed.pending_file().with_extension("rejected");
+        assert_eq!(std::fs::read_to_string(kept).expect("kept"), content);
+        assert!(!app.pending_file().exists());
+        let page = app.activity(ActivitySince { since: 0 }).expect("log");
+        assert!(
+            page.events.iter().any(|e| e.text.contains(said)),
+            "{:?}",
+            page.events
+        );
+    }
 }
 
 /// A demo account whose next call, the lookup of the chats, asks to wait `seconds`.

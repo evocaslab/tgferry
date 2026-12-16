@@ -67,7 +67,7 @@ again, and switch off any VPN.
   while open. You can pause or cancel, or untick "Continue by itself". "Your account is at risk" (3 waits in an hour,
   or one over 15 minutes): the transfer goes on, but it is safer to pause it and try again some hours later.
 - A chat does not allow forwarding: the app copies the messages instead, which is slower.
-- The app closed in the middle: open it again and press Resume.
+- The app closed in the middle (or crashed), or you paused: open it again and press Resume (it never starts by itself; copied items are not sent twice). A saved request that cannot be read is kept aside and you start again.
 - No chats show in the picker: log in first. A chat you cannot find: type at least 2 letters of its title, or its
   @username or t.me link.
 
