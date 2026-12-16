@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use tgferry_core::backoff::{LONGEST_WAIT, Policy, RetryNotice, RetryReason, Sleeper};
+use tgferry_core::transfer::Control;
 use tgferry_core::waits::WaitLog;
 
 use crate::progress::Screen;
@@ -26,6 +27,7 @@ pub struct Countdown<'a, 's> {
     log: WaitLog,
     pause: &'a mut dyn FnMut(Duration),
     flood: bool,
+    stop: &'a Control,
 }
 
 impl<'a, 's> Countdown<'a, 's> {
@@ -35,12 +37,26 @@ impl<'a, 's> Countdown<'a, 's> {
             log,
             pause,
             flood: false,
+            stop: &crate::STOP,
         }
+    }
+
+    /// Stop waiting when `stop` is asked for (Ctrl+C); by default the process-wide request of the command line.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_stop(mut self, stop: &'a Control) -> Self {
+        self.stop = stop;
+        self
     }
 
     fn count_down(&mut self, wait: Duration) {
         let mut left = wait;
         while !left.is_zero() {
+            if self.stop.stop_requested() {
+                self.screen
+                    .line(format_args!("stopped while waiting for Telegram"));
+                return;
+            }
             let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
             if self.screen.live() || left == wait || seconds.is_multiple_of(EVERY) {
                 self.screen
@@ -71,6 +87,10 @@ impl Sleeper for Countdown<'_, '_> {
         } else {
             (self.pause)(duration);
         }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.stop.stop_requested()
     }
 
     fn retrying(&mut self, notice: &RetryNotice) {

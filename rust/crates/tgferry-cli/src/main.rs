@@ -29,6 +29,10 @@ use tgferry_core::traits::{Account, CallResult};
 use tgferry_core::transfer::{self, Control, Job, Outcome};
 use tgferry_core::waits::WaitLog;
 
+/// Ctrl+C: the first press asks the run to stop after the current item (the state is saved, a rerun goes on); the
+/// second ends the process at once.
+static STOP: Control = Control::new();
+
 #[path = "countdown.rs"]
 mod countdown;
 use countdown::{Countdown, continuing};
@@ -702,8 +706,7 @@ fn paged(
         return Ok(());
     }
     let (outcome, progress, stats) =
-        chunk::run_watched(job, account, store, sleeper, &Control::new(), &mut watch)
-            .map_err(chunk_error)?;
+        chunk::run_watched(job, account, store, sleeper, &STOP, &mut watch).map_err(chunk_error)?;
     screen.close();
     let label = match outcome {
         Outcome::Finished => "finished".to_owned(),
@@ -789,10 +792,9 @@ fn execute(
         format!("  {}/{} units done, {} failed", p.done, p.total, p.failed)
     };
     let mut current = false;
-    let (outcome, progress) =
-        transfer::run(&job, account, store, sleeper, &Control::new(), &mut |p| {
-            current = screen.count(format_args!("{}", count(p)));
-        })?;
+    let (outcome, progress) = transfer::run(&job, account, store, sleeper, &STOP, &mut |p| {
+        current = screen.count(format_args!("{}", count(p)));
+    })?;
     // The last count was held back: say where the run ended.
     if !current {
         screen.line(format_args!("{}", count(&progress)));
@@ -831,6 +833,19 @@ fn main() -> ExitCode {
         .ensure()
         .ok()
         .and_then(|()| tgferry_core::logging::init_logging(&paths.logs));
+    if let Err(e) = ctrlc::set_handler(|| {
+        if STOP.stop_requested() {
+            std::process::exit(130);
+        }
+        STOP.request_stop();
+        if let Err(e) = std::io::stderr().write_all(
+            b"\nstopping after the current item (press Ctrl+C again to quit at once)...\n",
+        ) {
+            tracing::debug!("could not say that the run is stopping: {e}");
+        }
+    }) {
+        tracing::warn!("Ctrl+C is not handled gracefully: {e}");
+    }
     let mut errors = std::io::stderr();
     let live = errors.is_terminal();
     let screen = Screen::new(&mut errors, live, &Instant::now);
