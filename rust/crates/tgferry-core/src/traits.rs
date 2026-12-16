@@ -60,6 +60,17 @@ pub const DESTINATION_WINDOW: usize = 2000;
 /// Result of one Telegram call.
 pub type CallResult<T> = Result<T, TransferError>;
 
+/// How far the bytes of the file being moved are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileBytes {
+    /// Sending to the destination; `false` while fetching from the source.
+    pub upload: bool,
+    /// Bytes moved so far.
+    pub done: u64,
+    /// Bytes of the file (0 when unknown).
+    pub total: u64,
+}
+
 /// The one logged-in account. Its chats are both the sources and the destinations of a transfer.
 pub trait Account {
     /// Every dialog with its counts per content kind (dry run: reads message metadata, downloads nothing). On a big
@@ -181,6 +192,36 @@ pub trait Account {
     /// [`crate::model::ALBUM_MAX`]) to `to` as one album, each caption on the item it came from. All or nothing: on an
     /// error no part of the album was sent, so the caller retries the whole album.
     fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()>;
+    /// [`Account::download`], telling `watch` how far it is. A client without byte progress says nothing.
+    fn download_watched(
+        &mut self,
+        message: &Message,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<Vec<u8>> {
+        let _ = watch;
+        self.download(message)
+    }
+    /// [`Account::send_copy`], telling `watch` how far the upload is.
+    fn send_copy_watched(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
+        let _ = watch;
+        self.send_copy(message, data, to)
+    }
+    /// [`Account::send_album`], telling `watch` how far the upload of each file is.
+    fn send_album_watched(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
+        let _ = watch;
+        self.send_album(items, to)
+    }
 }
 
 #[cfg(test)]

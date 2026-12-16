@@ -202,7 +202,7 @@ pub fn read_all(
     let mut newest_first = Vec::new();
     let mut before = None;
     loop {
-        if !step(newest_first.len()) {
+        if sleeper.cancelled() || !step(newest_first.len()) {
             return Ok(None);
         }
         let page = backoff::retry(policy, sleeper, || account.history_page(chat, before, PAGE))?;

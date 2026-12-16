@@ -154,6 +154,9 @@ pub enum ChunkError {
     /// Telegram failed while reading a page or the destination.
     #[error(transparent)]
     Call(#[from] TransferError),
+    /// The user stopped a count between two pages.
+    #[error("the reading was stopped")]
+    Stopped,
 }
 
 impl From<StoreError> for ChunkError {
@@ -415,6 +418,7 @@ pub fn run_watched(
             transfer::run(&part_job, account, store, sleeper, control, &mut |p| {
                 let mut now = base;
                 absorb(&mut now, p);
+                now.file = p.file;
                 watch(Event::Progress(&now));
             })?;
         absorb(&mut total, &part);
@@ -498,6 +502,9 @@ pub fn survey_watched(
     let mut known = state.copied;
     let mut out = Survey::default();
     loop {
+        if sleeper.cancelled() {
+            return Err(ChunkError::Stopped);
+        }
         watch(Event::Reading {
             page: out.stats.pages + 1,
         });

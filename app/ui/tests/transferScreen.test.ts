@@ -76,6 +76,7 @@ const running: TransferStatus = {
   resume_at_ms: null,
   reading: null,
   reading_page: null,
+  file: null,
   message: null,
   kinds: [],
   chunk: null,
@@ -370,6 +371,14 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
     expect(w.get("[role=timer] button").text()).toBe("transfer.count_cancel");
+    w.unmount();
+  });
+
+  it("shows how far the file in flight is", async () => {
+    transferStatus.mockResolvedValue({ ...running, file: { uploading: true, done: 1024, total: 4096 } });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.file_sending");
     w.unmount();
   });
 

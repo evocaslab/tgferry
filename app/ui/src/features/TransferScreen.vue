@@ -744,6 +744,15 @@ onBeforeUnmount(() => {
       <p v-if="status.bytes_total > 0" class="muted">
         {{ t("transfer.size", t("common.bytes", status.bytes_done), t("common.bytes", status.bytes_total)) }}
       </p>
+      <p v-if="running && (status.file?.total ?? 0) > 0 && status.file" class="muted">
+        {{
+          t(
+            status.file.uploading ? "transfer.file_sending" : "transfer.file_fetching",
+            t("common.bytes", status.file.done),
+            t("common.bytes", status.file.total),
+          )
+        }}
+      </p>
       <p v-if="running && status.speed_bps > 0" class="muted">
         {{ t("transfer.speed", t("common.speed", status.speed_bps)) }}
         <template v-if="status.eta_seconds !== null">

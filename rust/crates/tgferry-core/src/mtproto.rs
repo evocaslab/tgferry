@@ -35,7 +35,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use grammers_client::client::{LoginToken, PasswordToken};
@@ -60,7 +62,7 @@ use crate::overview::{self, ChatCounts, HistoryPage, Peek};
 use crate::pace::Intervals;
 use crate::session_store;
 use crate::telegram_map::{self, DocFacts, MediaClass};
-use crate::traits::{Account, CallResult, TransferError};
+use crate::traits::{Account, CallResult, FileBytes, TransferError};
 
 mod search;
 
@@ -1026,10 +1028,18 @@ impl Account for MtprotoAccount {
     }
 
     fn download(&mut self, message: &Message) -> CallResult<Vec<u8>> {
+        self.download_watched(message, &mut |_| {})
+    }
+
+    fn download_watched(
+        &mut self,
+        message: &Message,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<Vec<u8>> {
         self.require_login()?;
         let peer = self.peer_ref(message.chat)?;
         let client = self.client.clone();
-        let id = message.id;
+        let (id, total) = (message.id, message.size);
         self.runtime.block_on(async move {
             // Fetch the message again: a file reference from an old listing may have expired.
             let fresh = client
@@ -1046,6 +1056,11 @@ impl Account for MtprotoAccount {
             let mut bytes = Vec::new();
             while let Some(chunk) = chunks.next().await.map_err(|e| map_error(&e))? {
                 bytes.extend_from_slice(&chunk);
+                watch(FileBytes {
+                    upload: false,
+                    done: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                    total,
+                });
             }
             Ok(bytes)
         })
@@ -1074,6 +1089,16 @@ impl Account for MtprotoAccount {
     }
 
     fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
+        self.send_copy_watched(message, data, to, &mut |_| {})
+    }
+
+    fn send_copy_watched(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
         self.require_login()?;
         let destination = self.peer_ref(to)?;
         let info = self
@@ -1097,7 +1122,7 @@ impl Account for MtprotoAccount {
                     )));
                 }
                 _ => {
-                    let mut stream = Cursor::new(data);
+                    let mut stream = Counted::new(data, watch);
                     let uploaded = client
                         .upload_stream(&mut stream, size, upload_name)
                         .await
@@ -1124,6 +1149,15 @@ impl Account for MtprotoAccount {
     /// failure leaves nothing at the destination. NOT yet tried on a real account (backlog
     /// `B-261121-tg-media-move-albums-and-improvements`): the maintainer checks it with a real album first.
     fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
+        self.send_album_watched(items, to, &mut |_| {})
+    }
+
+    fn send_album_watched(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes),
+    ) -> CallResult<()> {
         self.require_login()?;
         let destination = self.peer_ref(to)?;
         let client = self.client.clone();
@@ -1155,7 +1189,7 @@ impl Account for MtprotoAccount {
                 }
                 let size = data.len();
                 let name = info.name.clone().unwrap_or_else(|| default_name(kind));
-                let mut stream = Cursor::new(data);
+                let mut stream = Counted::new(data, watch);
                 let uploaded = client
                     .upload_stream(&mut stream, size, name)
                     .await
@@ -1180,6 +1214,42 @@ impl Account for MtprotoAccount {
                 .map(drop)
                 .map_err(|e| map_error(&e))
         })
+    }
+}
+
+/// A file being uploaded, telling how much of it the upload has taken.
+struct Counted<'w> {
+    data: Cursor<Vec<u8>>,
+    watch: &'w mut dyn FnMut(FileBytes),
+}
+
+impl<'w> Counted<'w> {
+    fn new(data: Vec<u8>, watch: &'w mut dyn FnMut(FileBytes)) -> Self {
+        Self {
+            data: Cursor::new(data),
+            watch,
+        }
+    }
+}
+
+impl tokio::io::AsyncRead for Counted<'_> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.data).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            let done = self.data.position();
+            let total = u64::try_from(self.data.get_ref().len()).unwrap_or(u64::MAX);
+            (self.watch)(FileBytes {
+                upload: true,
+                done,
+                total,
+            });
+        }
+        read
     }
 }
 

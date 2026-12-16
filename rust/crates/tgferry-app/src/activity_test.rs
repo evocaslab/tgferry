@@ -146,6 +146,7 @@ fn status(state: TransferState) -> TransferStatus {
         already_done: 0,
         bytes_done: 0,
         bytes_total: 0,
+        file: None,
         elapsed_seconds: 0,
         speed_bps: 0,
         eta_seconds: None,
