@@ -12,6 +12,7 @@ common.speed = {0} B/s
 common.copy = Copy details
 common.copied = Copied
 copy.label = Copy
+copy.named = Copy {0}
 copy.failed = Could not copy: select the text and press Ctrl+C.
 copy.placeholders = Replace the parts in angle brackets before you run it.
 copy.chat_id = chat id

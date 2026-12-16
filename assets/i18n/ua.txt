@@ -12,6 +12,7 @@ common.speed = {0} Б/с
 common.copy = Копіювати подробиці
 common.copied = Скопійовано
 copy.label = Копіювати
+copy.named = Копіювати: {0}
 copy.failed = Не вдалося скопіювати: виділіть текст і натисніть Ctrl+C.
 copy.placeholders = Замініть частини в кутових дужках, перш ніж запускати.
 copy.chat_id = id чату
