@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.36] - 2026-12-16
+
 ### Changed
 
 - CLI: Ctrl+C now stops a copy gracefully, also in the middle of a Telegram wait: the first press finishes the current
