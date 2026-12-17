@@ -512,6 +512,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "evocaslab-tgferry-cli"
+version = "0.2.39"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "evocaslab-tgferry-core",
+ "rpassword",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "evocaslab-tgferry-core"
+version = "0.2.39"
+dependencies = [
+ "directories",
+ "grammers-client",
+ "grammers-session",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1746,45 +1778,13 @@ dependencies = [
 name = "tgferry-app"
 version = "0.2.39"
 dependencies = [
+ "evocaslab-tgferry-core",
  "serde",
  "serde_json",
  "tempfile",
- "tgferry-core",
  "thiserror 2.0.21",
  "tracing",
  "ts-rs",
-]
-
-[[package]]
-name = "tgferry-cli"
-version = "0.2.39"
-dependencies = [
- "clap",
- "ctrlc",
- "rpassword",
- "serde_json",
- "tempfile",
- "tgferry-core",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "tgferry-core"
-version = "0.2.39"
-dependencies = [
- "directories",
- "grammers-client",
- "grammers-session",
- "serde",
- "serde-saphyr",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
 ]
 
 [[package]]

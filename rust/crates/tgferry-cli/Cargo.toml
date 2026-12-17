@@ -1,11 +1,15 @@
 [package]
-name = "tgferry-cli"
+name = "evocaslab-tgferry-cli"
 description = "The tgferry-cli command: list chats with media counts (dry run) and copy media, with resume."
 edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
 license.workspace = true
-publish = false # an app, not a library: never on crates.io
+repository.workspace = true
+readme = "README.md"
+keywords = ["telegram", "cli", "transfer", "backup"]
+categories = ["command-line-utilities"]
+publish = true
 
 [[bin]]
 name = "tgferry-cli"

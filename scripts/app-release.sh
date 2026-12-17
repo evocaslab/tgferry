@@ -87,11 +87,14 @@ cmd_bump() {
   local first_version='!done && /^version = "/ { print "version = \"" v "\""; done = 1; next } { print }'
   rewrite rust/Cargo.toml "$first_version" -v v="$new"
   rewrite app/src-tauri/Cargo.toml "$first_version" -v v="$new"
+  # The version the published CLI asks of the published core.
+  rewrite rust/Cargo.toml \
+    '/^tgferry-core = / { sub(/version = "[^"]*"/, "version = \"" v "\"") } { print }' -v v="$new"
   rewrite app/ui/package.json \
     '!done && /^  "version": "/ { print "  \"version\": \"" v "\","; done = 1; next } { print }' -v v="$new"
   # The workspace crates' entries in the lock file (the version line right after their name).
   rewrite rust/Cargo.lock \
-    '/^name = "tgferry-/ { ours = 1; print; next }
+    '/^name = "(evocaslab-)?tgferry-/ { ours = 1; print; next }
      ours && /^version = "/ { print "version = \"" v "\""; ours = 0; next }
      /^\[\[package\]\]/ { ours = 0 }
      { print }' -v v="$new"
