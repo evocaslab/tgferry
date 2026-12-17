@@ -1,6 +1,6 @@
 id: t0
 kind: container
-name: "T0 commit: prek hooks (fixers, fmt, clippy, UI check, secrets)"
+name: "T0 commit: prek hooks (fixers, fmt, secrets)"
 parent: tgferry
 tech: "prek"
 sources:

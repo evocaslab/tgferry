@@ -43,12 +43,14 @@ repos:
         name: cargo clippy -D warnings
         language: system
         entry: bash -c 'cd rust && cargo clippy --workspace --all-targets --all-features -- -D warnings'
+        stages: [pre-push]
         files: '^rust/.*\.(rs|toml)$|^(assets|docs)/'
         pass_filenames: false
     -   id: app-ui-check
         name: app UI (vue-tsc, eslint, vitest)
         language: system
         entry: just app-check
+        stages: [pre-push]
         files: '^app/ui/(src|tests)/|^app/ui/(package\.json|pnpm-lock\.yaml|tsconfig\.json|eslint\.config\.js|vite\.config\.ts)$|^assets/i18n/'
         pass_filenames: false
 - repo: local
