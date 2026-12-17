@@ -56,7 +56,7 @@ impl Login for DemoLogin {
         if self.step != LoginStep::NeedPassword {
             return Err(TransferError::Fatal("no password was requested".to_owned()));
         }
-        // bulwark:ignore rust-password-compare the offline demo fake documents "demo" as its 2FA password; no real account
+        // omma:ignore rust-password-compare the offline demo fake documents "demo" as its 2FA password; no real account
         if password != "demo" {
             return Err(TransferError::Fatal("PASSWORD_HASH_INVALID".to_owned()));
         }

@@ -169,7 +169,7 @@ mod tests {
             std::fs::create_dir_all(&target).expect("create dir");
             for (name, _) in read_all(&target) {
                 let file = Path::new(&name).file_name().expect("a file name");
-                // bulwark:ignore rust-fs-dynamic-path test only: a bare file name listed from the fixed generated folder
+                // omma:ignore rust-fs-dynamic-path test only: a bare file name listed from the fixed generated folder
                 std::fs::remove_file(target.join(file)).expect("remove stale file");
             }
             write_all(&target).expect("write bindings");
