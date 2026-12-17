@@ -23,7 +23,7 @@ q-types: rust-check
 q-hooks:
     prek run --all-files
 
-# Bulwark static scan, public preset (Semgrep, osv, gitleaks, zizmor); needs `bulwark` on PATH and BULWARK_RULES set.
+# Ommascan static scan, public preset (Semgrep, osv, gitleaks, zizmor); needs `ommascan` on PATH and OMMASCAN_RULES set.
 [group('quality')]
-q-bulwark:
-    BULWARK_SEMGREP="${BULWARK_SEMGREP:-uvx --from semgrep semgrep}" bulwark scan static . --rules "${BULWARK_RULES:?set BULWARK_RULES to the bulwark rules directory}" --preset public --fail-on medium
+q-ommascan:
+    OMMASCAN_SEMGREP="${OMMASCAN_SEMGREP:-uvx --from semgrep semgrep}" ommascan scan static . --rules "${OMMASCAN_RULES:?set OMMASCAN_RULES to the ommascan rules directory}" --preset public --fail-on medium
