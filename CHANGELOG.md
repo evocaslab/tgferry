@@ -5,6 +5,15 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.40] - 2026-12-17
+
+### Changed
+
+- Make tgferry-core and tgferry-cli publishable on crates.io (2e7b451)
+- chore: tierline 0.3.2 (dd59dc4)
+- Move clippy and the UI check from commit to pre-push (T1) (75a9d7c)
+- Rename bulwark to ommascan (recipe, env vars, suppressions, docs) (9be9bd1)
+
 ## [0.2.39] - 2026-12-16
 
 ### Added
