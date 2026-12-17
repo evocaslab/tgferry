@@ -64,7 +64,7 @@ watch(lang, load);
   <section>
     <p v-if="loading" class="muted">{{ t("common.loading") }}</p>
     <ErrorBox v-else-if="error" :error="error" />
-    <!-- eslint-disable-next-line vue/no-v-html, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the renderer escapes the markdown first; the click is delegated to the real copy buttons inside, so Enter and Space reach it (pinned by e2e/keyboard.spec.ts); bulwark:ignore vue-v-html the renderer escapes the markdown first -->
+    <!-- eslint-disable-next-line vue/no-v-html, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the renderer escapes the markdown first; the click is delegated to the real copy buttons inside, so Enter and Space reach it (pinned by e2e/keyboard.spec.ts); omma:ignore vue-v-html the renderer escapes the markdown first -->
     <article v-else class="guide" @click="onClick" v-html="html"></article>
     <span :class="failed && status ? 'copy-failed' : 'sr-only'" role="status" aria-live="polite">{{ status }}</span>
   </section>
