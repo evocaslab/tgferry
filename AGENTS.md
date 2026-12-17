@@ -45,7 +45,7 @@ Conformance: dev-flow
 
 | Tier | Where | What runs |
 | --- | --- | --- |
-| T0 commit | `prek` hooks (`.pre-commit-config.yaml`) | whitespace, YAML/TOML, secrets, `needs-current`, `cargo fmt`, clippy, `app-ui-check` |
+| T0 commit | `prek` hooks (`.pre-commit-config.yaml`) | whitespace, YAML/TOML, secrets, `needs-current`, `cargo fmt` |
 | T1 push | `just q-check` | fmt, clippy `-D warnings`, Rust tests, generated types, UI checks (vue-tsc, eslint, vitest) |
 | T2 landing | `hq repos-ship` (local gate) and the `gate` job of `.github/workflows/app.yml` on a pull request | `just q-check` |
 | T3 main | `app.yml` on push to main | `gate`, `bundle-linux` (Linux archive), then `auto-release` |
