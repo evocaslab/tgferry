@@ -94,13 +94,13 @@ channels or "Saved Messages" and a new group), and read each result before the n
 
    ```bash
    cd rust
-   cargo run -p tgferry-cli --features mtproto -- login
+   cargo run -p evocaslab-tgferry-cli --features mtproto -- login
    ```
 
    It asks for `api_id`, `api_hash` (hidden, saved once in `credentials.yaml`, mode 0600, never printed), your phone,
    the code from your Telegram app, and the two-step password if you have one. The session is saved in the data folder
    (`tgferry-cli paths`), `sessions/account.session`, mode 0600 in a 0700 folder.
-3. List: `cargo run -p tgferry-cli --features mtproto -- list` (chats, kind, "protected" flag), then
+3. List: `cargo run -p evocaslab-tgferry-cli --features mtproto -- list` (chats, kind, "protected" flag), then
    `... list --counts` for counts per type (reads every history: slow on a big account).
 4. Plan only: `... copy --from <id> --to <id> --kind photo --dry-run`.
 5. Copy a small batch: the same without `--dry-run`. Check in Telegram that the messages arrived in order, with
