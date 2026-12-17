@@ -20,7 +20,7 @@ rust-clippy *args:
 # Rust tests: nextest when installed, else cargo test; the core with `mtproto` (no network); then doc tests.
 [group('rust')]
 rust-test *args:
-    cd {{ rust_dir }} && { {{ cargo }} nextest --version >/dev/null 2>&1 && {{ cargo }} nextest run --workspace {{ args }} || {{ cargo }} test --workspace {{ args }}; } && {{ cargo }} test -p tgferry-core --features mtproto --lib && {{ cargo }} test --doc --workspace
+    cd {{ rust_dir }} && { {{ cargo }} nextest --version >/dev/null 2>&1 && {{ cargo }} nextest run --workspace {{ args }} || {{ cargo }} test --workspace {{ args }}; } && {{ cargo }} test -p evocaslab-tgferry-core --features mtproto --lib && {{ cargo }} test --doc --workspace
 
 # rustdoc as a check.
 [group('rust')]
@@ -35,4 +35,4 @@ rust-deny:
 # Run the CLI, for example `just rust-cli list --demo`.
 [group('rust')]
 rust-cli *args:
-    cd {{ rust_dir }} && {{ cargo }} run -q -p tgferry-cli -- {{ args }}
+    cd {{ rust_dir }} && {{ cargo }} run -q -p evocaslab-tgferry-cli --{{ args }}
