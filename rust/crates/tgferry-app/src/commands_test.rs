@@ -1219,3 +1219,43 @@ fn the_activity_says_where_the_login_session_goes() {
     let page = call(&app, "activity", json!({"since": 0}));
     assert!(has(&page, "activity.settings.stay_on", "ok"));
 }
+
+#[test]
+fn the_form_can_tell_where_a_page_by_page_run_stands() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let ask = |extra: &Value| {
+        let mut request = json!({"from": 1, "to": 5, "kinds": ALL});
+        for (key, value) in extra.as_object().expect("object") {
+            request[key] = value.clone();
+        }
+        call(&app, "saved_position", request)
+    };
+    let none = ask(&json!({}));
+    assert_eq!(
+        (
+            field(&none, "kind"),
+            field(&none, "moved"),
+            field(&none, "saved_at_ms")
+        ),
+        (json!("none"), json!(0), Value::Null)
+    );
+    start_paged(&app, &json!({"page_size": 20}));
+    app.wait_idle();
+    let saved = ask(&json!({"search": "  "}));
+    assert_eq!(
+        (field(&saved, "kind"), field(&saved, "moved")),
+        (json!("this_choice"), json!(12))
+    );
+    assert!(saved["after"].is_number() && saved["saved_at_ms"].is_number());
+    let other = ask(&json!({"since": "2020-01-01"}));
+    assert_eq!(
+        (
+            field(&other, "kind"),
+            field(&other, "after"),
+            field(&other, "moved")
+        ),
+        (json!("other_choice"), Value::Null, json!(12))
+    );
+}

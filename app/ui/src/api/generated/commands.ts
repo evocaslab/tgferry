@@ -20,11 +20,13 @@ import type { LoginPhone } from "./LoginPhone";
 import type { LoginSecret } from "./LoginSecret";
 import type { MarkdownPage } from "./MarkdownPage";
 import type { PlanList } from "./PlanList";
+import type { PositionRequest } from "./PositionRequest";
 import type { PreviewInfo } from "./PreviewInfo";
 import type { PreviewRequest } from "./PreviewRequest";
 import type { PreviewWait } from "./PreviewWait";
 import type { ReportSaveRequest } from "./ReportSaveRequest";
 import type { ReportSaved } from "./ReportSaved";
+import type { SavedPosition } from "./SavedPosition";
 import type { SettingsInfo } from "./SettingsInfo";
 import type { TextTable } from "./TextTable";
 import type { TransferRequest } from "./TransferRequest";
@@ -51,6 +53,7 @@ export interface CommandMap {
   preview_wait: { args: void; returns: PreviewWait };
   preview_cancel: { args: void; returns: PreviewWait };
   plan_list: { args: PreviewRequest; returns: PlanList };
+  saved_position: { args: PositionRequest; returns: SavedPosition };
   count_start: { args: CountRequest; returns: CountStatus };
   delete_status: { args: void; returns: DeleteStatus };
   delete_cancel: { args: void; returns: DeleteStatus };
@@ -89,6 +92,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "preview_wait",
   "preview_cancel",
   "plan_list",
+  "saved_position",
   "count_start",
   "delete_status",
   "delete_cancel",

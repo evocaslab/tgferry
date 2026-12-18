@@ -543,6 +543,51 @@ pub struct PlanList {
     pub complete: bool,
 }
 
+/// Which saved position to look up: the chats and the selection a run would use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PositionRequest {
+    /// Source chat id.
+    pub from: i64,
+    /// Destination chat id.
+    pub to: i64,
+    /// The ticked content types.
+    pub kinds: Vec<ContentType>,
+    /// The dates (the limits do not count: a page-by-page run takes none).
+    #[serde(default, flatten)]
+    #[ts(flatten)]
+    pub range: RangeRequest,
+    /// The search text.
+    #[serde(default)]
+    #[ts(optional)]
+    pub search: Option<String>,
+}
+
+/// Whether a position is saved for the chosen chats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionKind {
+    /// No position is saved.
+    None,
+    /// Saved for these types, dates and search: a page-by-page run goes on after it.
+    ThisChoice,
+    /// Saved for other types, dates or search: this choice starts from the oldest message.
+    OtherChoice,
+}
+
+/// What is saved for one source and destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedPosition {
+    /// Whether a position exists.
+    pub kind: PositionKind,
+    /// The last handled message id (`this_choice` only).
+    pub after: Option<i32>,
+    /// Messages of the source already moved to the destination.
+    pub moved: u32,
+    /// When the progress was last saved (Unix ms); none when nothing is saved.
+    #[ts(type = "number | null")]
+    pub saved_at_ms: Option<i64>,
+}
+
 /// Save the report of the last ended transfer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReportSaveRequest {

@@ -261,13 +261,16 @@ input[type="date"].empty:not(:focus)::-webkit-datetime-edit {
 }
 /* Short fields side by side, each under its label; one column on a phone. */
 .fields {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16em, 100%), 1fr));
+  align-items: end;
   gap: 0 16px;
 }
 .fields > div {
   min-width: 0;
-  max-width: 100%;
+}
+.fields input {
+  width: 100%;
 }
 .guide .code-block {
   display: flex;
