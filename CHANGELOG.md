@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.42] - 2026-12-18
+
+### Changed
+
+- test(resume): pause then restart offers Resume; a newer state file is reported and kept (B-261207-tgferry-resume-after-restart) (1233d6f)
+
 ## [0.2.41] - 2026-12-18
 
 ### Changed
