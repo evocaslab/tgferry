@@ -3,6 +3,10 @@
 allowBuilds:
   esbuild: false
 
+# Cooldown: no release younger than 7 days (in minutes; HQ practices/supply-chain-security.md). One urgent fix goes
+# into `minimumReleaseAgeExclude`.
+minimumReleaseAge: 10080
+
 # Dev-only chain @vue/test-utils > js-beautify: patched glob and minimatch (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249).
 overrides:
   glob: ">=14.0.2"
