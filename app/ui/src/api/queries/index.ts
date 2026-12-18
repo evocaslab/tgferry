@@ -17,6 +17,7 @@ import type {
   PreviewRequest,
   PreviewWait,
   ReportSaved,
+  SavedPosition,
   SettingsInfo,
   TransferStatus,
 } from "../generated";
@@ -141,6 +142,21 @@ export const planList = (
   to?: number,
 ): Promise<PlanList> =>
   call("plan_list", { from, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits), ...toField(to) });
+/** What is saved for a source and destination, for the same selection as a run. Reads a local file only. */
+export const savedPosition = (
+  from: number,
+  to: number,
+  kinds: ContentType[],
+  limits: TransferLimits,
+  search: string,
+): Promise<SavedPosition> =>
+  call("saved_position", {
+    from,
+    to,
+    kinds,
+    ...dateFields(limits),
+    ...(search.trim() === "" ? {} : { search: search.trim() }),
+  });
 /** Save the report of the last ended transfer as `<fileName>` (.json or .csv) in the app's reports folder. */
 export const reportSave = (fileName: string): Promise<ReportSaved> => call("report_save", { file_name: fileName });
 export const transferStart = (

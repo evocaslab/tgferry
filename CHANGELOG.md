@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The transfer form says whether a saved position exists for the chosen chats and selection, how many messages are
+  already moved, and why "start from the oldest message" is disabled. Paired fields have equal widths.
+
 ## [0.2.42] - 2026-12-18
 
 ### Changed

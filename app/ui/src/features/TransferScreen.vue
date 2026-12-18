@@ -10,6 +10,7 @@ import type {
   DeleteStatus,
   PlanList,
   PreviewInfo,
+  SavedPosition,
   TransferStatus,
 } from "../api/generated";
 import {
@@ -23,6 +24,7 @@ import {
   planList,
   preview,
   reportSave,
+  savedPosition,
   toApiError,
   transferCancel,
   transferPause,
@@ -93,6 +95,32 @@ const pagedState = computed(() => ({
   search: searchText.value,
   restart: restart.value,
 }));
+// What is saved for this source and destination; a late answer for an older choice is dropped.
+const position = ref<SavedPosition | null>(null);
+let positionAsked = 0;
+async function loadPosition(): Promise<void> {
+  const asked = ++positionAsked;
+  const chat = source.value?.id;
+  const dest = target.value?.id;
+  if (chat === undefined || dest === undefined) {
+    position.value = null;
+    return;
+  }
+  try {
+    const result = await savedPosition(chat, dest, ticked.value, limits.value, searchText.value);
+    if (asked === positionAsked) position.value = result;
+  } catch {
+    // A bad date or an unreadable file: Start reports it, the line is left out.
+    if (asked === positionAsked) position.value = null;
+  }
+}
+const positionText = computed(() => {
+  const p = position.value;
+  if (p === null) return null;
+  const at = p.saved_at_ms === null ? "" : new Date(p.saved_at_ms).toLocaleString();
+  if (p.kind === "this_choice") return t("transfer.position.here", p.after ?? 0, at);
+  return t(p.kind === "other_choice" ? "transfer.position.other" : "transfer.position.none");
+});
 // The list view of the plan (one line per unit), closed until asked for.
 const showList = ref(false);
 const listing = ref<PlanList | null>(null);
@@ -486,6 +514,9 @@ watch(ended, (now) => {
   }
 });
 
+// The position follows the choice, and what a run that starts, ends or is reset leaves behind.
+watch([from, to, ticked, since, until, searchText, state], () => void loadPosition());
+
 // Both chats picked: the user's next step is step 3, so focus moves there (its legend is read out).
 const whatStep = ref<HTMLFieldSetElement | null>(null);
 watch(to, async (id) => {
@@ -621,22 +652,37 @@ onBeforeUnmount(() => {
         <div role="group" aria-labelledby="paged-label" aria-describedby="paged-help">
           <p id="paged-label" class="muted">{{ t("transfer.paged") }}</p>
           <p id="paged-help" class="muted">{{ t("transfer.paged.help") }}</p>
-          <label for="page-size">{{ t("transfer.page_size") }}</label>
-          <input
-            id="page-size"
-            v-model.lazy="pageSize"
-            type="number"
-            min="20"
-            step="1"
-            inputmode="numeric"
-            :disabled="running"
-          />
-          <label for="search-text">{{ t("transfer.search") }}</label>
-          <input id="search-text" v-model="searchText" type="search" :disabled="running" />
+          <div class="fields">
+            <div>
+              <label for="page-size">{{ t("transfer.page_size") }}</label>
+              <input
+                id="page-size"
+                v-model.lazy="pageSize"
+                type="number"
+                min="20"
+                step="1"
+                inputmode="numeric"
+                :disabled="running"
+              />
+            </div>
+            <div>
+              <label for="search-text">{{ t("transfer.search") }}</label>
+              <input id="search-text" v-model="searchText" type="search" :disabled="running" />
+            </div>
+          </div>
+          <p id="position-help" class="muted">{{ t("transfer.position.help") }}</p>
+          <p v-if="positionText" class="position">{{ positionText }}</p>
+          <p v-if="position && position.moved > 0" class="muted">{{ t("transfer.position.moved", position.moved) }}</p>
           <label class="check">
-            <input v-model="restart" type="checkbox" :disabled="running || !paged" />
+            <input
+              v-model="restart"
+              type="checkbox"
+              :disabled="running || !paged"
+              :aria-describedby="paged ? undefined : 'restart-why'"
+            />
             {{ t("transfer.restart") }}
           </label>
+          <p v-if="!paged" id="restart-why" class="muted">{{ t("transfer.restart.why") }}</p>
         </div>
         <label class="check">
           <input v-model="copyWithoutLabel" type="checkbox" :disabled="running" />

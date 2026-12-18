@@ -163,6 +163,7 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
           at_destination: 0,
           complete: true,
         }),
+        saved_position: () => ({ kind: "this_choice", after: 4210, moved: 36, saved_at_ms: 1_770_000_000_000 }),
         preview_wait: () => ({ resume_at_ms: null }),
         preview_cancel: () => ({ resume_at_ms: null }),
         count_start: (a) => ({ chat: a.chat, state: "complete", read: 240, expected: null, message: null, resume_at_ms: null }),

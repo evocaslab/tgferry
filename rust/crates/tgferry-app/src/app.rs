@@ -55,6 +55,8 @@ type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 #[path = "deleting.rs"]
 mod deleting;
+#[path = "position.rs"]
+mod position;
 #[path = "queued.rs"]
 mod queued;
 #[path = "reading.rs"]
@@ -1768,7 +1770,12 @@ impl App {
             filter: filter_of(&request.kinds),
             since: limits.since,
             until: limits.until,
-            text: request.search.clone(),
+            text: request
+                .search
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
         };
         let job = chunk::ChunkJob {
             source: &pair.from,

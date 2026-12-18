@@ -9,6 +9,7 @@ import type {
   PreviewInfo,
   PreviewWait,
   ReportSaved,
+  SavedPosition,
   TransferStatus,
 } from "../src/api/generated";
 
@@ -23,6 +24,9 @@ const countStatus = vi.fn<() => Promise<CountStatus>>();
 const countCancel = vi.fn<() => Promise<CountStatus>>();
 const previewWait = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve({ resume_at_ms: null }));
 const previewCancel = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve({ resume_at_ms: null }));
+const savedPosition = vi.fn<(...args: unknown[]) => Promise<SavedPosition>>(() =>
+  Promise.resolve({ kind: "none", after: null, moved: 0, saved_at_ms: null }),
+);
 const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
 vi.mock("../src/api/queries", () => ({
   chatSearch: () => Promise.resolve(recent),
@@ -40,6 +44,7 @@ vi.mock("../src/api/queries", () => ({
   previewWait: () => previewWait(),
   previewCancel: () => previewCancel(),
   reportSave: (...args: unknown[]) => reportSave(...args),
+  savedPosition: (...args: unknown[]) => savedPosition(...args),
   // A new object per call, as the real transport makes: the same error twice must not look like a new one.
   toApiError: (e: unknown) => ({ ...(e as ApiError) }),
   transferPause: () => transferPause(),
@@ -312,6 +317,22 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     return w;
   }
+
+  it("says whether a position is saved and why starting over is disabled", async () => {
+    savedPosition.mockResolvedValue({ kind: "this_choice", after: 42, moved: 12, saved_at_ms: 1 });
+    const w = await mountPicked();
+    expect(w.get("p.position").text()).toBe("transfer.position.here");
+    expect(w.text()).toContain("transfer.position.moved");
+    expect(w.get("#restart-why").text()).toBe("transfer.restart.why");
+    savedPosition.mockResolvedValue({ kind: "other_choice", after: null, moved: 0, saved_at_ms: 1 });
+    await w.find("#search-text").setValue("cat");
+    await flushPromises();
+    expect(savedPosition).toHaveBeenLastCalledWith(1, 3, expect.any(Array), expect.any(Object), "cat");
+    expect(w.get("p.position").text()).toBe("transfer.position.other");
+    expect(w.text()).not.toContain("transfer.position.moved");
+    expect(w.find("#restart-why").exists()).toBe(false);
+    w.unmount();
+  });
 
   it("counts down a wait during a preview and offers to stop waiting", async () => {
     const w = await mountPicked();
