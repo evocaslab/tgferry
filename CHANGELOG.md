@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.45] - 2026-12-18
+
 ### Changed
 
 - Pause and Cancel in the app, and the first Ctrl+C in the command line, now stop the download or upload of the file in
