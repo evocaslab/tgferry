@@ -1,0 +1,4 @@
+# Cooldown: no release younger than 7 days (HQ practices/supply-chain-security.md). One urgent fix, after reading the
+# advisory: CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate>
+[registry]
+global-min-publish-age = "7 days"
