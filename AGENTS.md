@@ -41,7 +41,10 @@ archives, no server, no deploy). Flow: [HQ dev-flow](https://github.com/evocasla
 tiers: [gate-tiers](https://github.com/evocaslab/hq/blob/main/practices/gate-tiers.md); the model is
 `docs/architecture/dev-flow` (Atlas; `atlas check docs/architecture/dev-flow --repo-root .`).
 
-Conformance: dev-flow
+Conformance: dev-flow, zones-tiers
+
+Zones and the periodic tier are in `dev-flow.toml`, in shadow mode: nothing is skipped. A new hook input outside its
+zone's `needs` goes into `needs` in the same commit.
 
 | Tier | Where | What runs |
 | --- | --- | --- |
