@@ -5,17 +5,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A page-by-page transfer in the app now shows how many messages it left out as repeated, expired or already in the
+  destination, like a transfer planned at once.
+
 ## [0.2.43] - 2026-12-18
 
 ### Added
 
 - The transfer form says whether a saved position exists for the chosen chats and selection, how many messages are
   already moved, and why "start from the oldest message" is disabled. Paired fields have equal widths.
-
-### Fixed
-
-- A page-by-page transfer in the app now shows how many messages it left out as repeated, expired or already in the
-  destination, like a transfer planned at once.
 
 ## [0.2.42] - 2026-12-18
 
