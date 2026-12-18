@@ -5,6 +5,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.46] - 2026-12-18
+
+### Changed
+
+- chore(deps): minor and patch updates, npm dev tools and Cargo.lock (e877b94)
+- docs: the dev-flow diagram names the user stories check at commit (f334ecd)
+- chore: check user stories name existing tests (dossier 0.3.0 hook) (bbb155e)
+
 ## [0.2.45] - 2026-12-18
 
 ### Changed
