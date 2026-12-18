@@ -34,6 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Cursor;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -41,7 +42,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use grammers_client::client::{LoginToken, PasswordToken};
-use grammers_client::media::{Attribute, InputMedia, Media};
+use grammers_client::media::{Attribute, InputMedia, Media, Uploaded};
 use grammers_client::message::{InputMessage, Message as TgMessage};
 use grammers_client::peer::Peer;
 use grammers_client::session::storages::SqliteSession;
@@ -703,6 +704,13 @@ impl Login for MtprotoAccount {
 
 impl Account for MtprotoAccount {
     fn chats(&mut self) -> CallResult<Vec<ChatInfo>> {
+        self.chats_watched(&mut |_| ControlFlow::Continue(()))
+    }
+
+    fn chats_watched(
+        &mut self,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<ChatInfo>> {
         self.require_login()?;
         let client = self.client.clone();
         let found = self.runtime.block_on(async move {
@@ -710,6 +718,9 @@ impl Account for MtprotoAccount {
             let mut found = Vec::new();
             while let Some(dialog) = dialogs.next().await.map_err(|e| map_error(&e))? {
                 found.extend(row_of(dialog.peer(), peer_member(dialog.peer(), Reach::Mine)).await?);
+                if watch(found.len()).is_break() {
+                    return Err(TransferError::Cancelled);
+                }
             }
             Ok::<_, TransferError>(found)
         })?;
@@ -841,6 +852,15 @@ impl Account for MtprotoAccount {
     }
 
     fn recent_messages(&mut self, chat: ChatId, limit: usize) -> CallResult<Vec<Message>> {
+        self.recent_messages_watched(chat, limit, &mut |_| ControlFlow::Continue(()))
+    }
+
+    fn recent_messages_watched(
+        &mut self,
+        chat: ChatId,
+        limit: usize,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<Message>> {
         self.require_login()?;
         let peer = self.peer_ref(chat)?;
         let client = self.client.clone();
@@ -854,6 +874,9 @@ impl Account for MtprotoAccount {
                     continue;
                 }
                 read.push(describe(chat, &m).0);
+                if watch(read.len()).is_break() {
+                    return Err(TransferError::Cancelled);
+                }
             }
             Ok::<_, TransferError>(read)
         })?;
@@ -1028,13 +1051,13 @@ impl Account for MtprotoAccount {
     }
 
     fn download(&mut self, message: &Message) -> CallResult<Vec<u8>> {
-        self.download_watched(message, &mut |_| {})
+        self.download_watched(message, &mut |_| ControlFlow::Continue(()))
     }
 
     fn download_watched(
         &mut self,
         message: &Message,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<Vec<u8>> {
         self.require_login()?;
         let peer = self.peer_ref(message.chat)?;
@@ -1056,11 +1079,14 @@ impl Account for MtprotoAccount {
             let mut bytes = Vec::new();
             while let Some(chunk) = chunks.next().await.map_err(|e| map_error(&e))? {
                 bytes.extend_from_slice(&chunk);
-                watch(FileBytes {
+                let now = FileBytes {
                     upload: false,
                     done: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
                     total,
-                });
+                };
+                if watch(now).is_break() {
+                    return Err(TransferError::Cancelled);
+                }
             }
             Ok(bytes)
         })
@@ -1089,7 +1115,7 @@ impl Account for MtprotoAccount {
     }
 
     fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
-        self.send_copy_watched(message, data, to, &mut |_| {})
+        self.send_copy_watched(message, data, to, &mut |_| ControlFlow::Continue(()))
     }
 
     fn send_copy_watched(
@@ -1097,7 +1123,7 @@ impl Account for MtprotoAccount {
         message: &Message,
         data: Vec<u8>,
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         self.require_login()?;
         let destination = self.peer_ref(to)?;
@@ -1122,11 +1148,7 @@ impl Account for MtprotoAccount {
                     )));
                 }
                 _ => {
-                    let mut stream = Counted::new(data, watch);
-                    let uploaded = client
-                        .upload_stream(&mut stream, size, upload_name)
-                        .await
-                        .map_err(|e| map_error(&InvocationError::Io(e)))?;
+                    let uploaded = upload(&client, data, size, upload_name, watch).await?;
                     if kind == crate::model::ContentKind::Photo {
                         build.photo(uploaded)
                     } else {
@@ -1149,14 +1171,14 @@ impl Account for MtprotoAccount {
     /// failure leaves nothing at the destination. NOT yet tried on a real account (backlog
     /// `B-261121-tg-media-move-albums-and-improvements`): the maintainer checks it with a real album first.
     fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
-        self.send_album_watched(items, to, &mut |_| {})
+        self.send_album_watched(items, to, &mut |_| ControlFlow::Continue(()))
     }
 
     fn send_album_watched(
         &mut self,
         items: &[(Message, Vec<u8>)],
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         self.require_login()?;
         let destination = self.peer_ref(to)?;
@@ -1189,11 +1211,7 @@ impl Account for MtprotoAccount {
                 }
                 let size = data.len();
                 let name = info.name.clone().unwrap_or_else(|| default_name(kind));
-                let mut stream = Counted::new(data, watch);
-                let uploaded = client
-                    .upload_stream(&mut stream, size, name)
-                    .await
-                    .map_err(|e| map_error(&InvocationError::Io(e)))?;
+                let uploaded = upload(&client, data, size, name, watch).await?;
                 let mut media = InputMedia::new()
                     .caption(info.text.clone())
                     .fmt_entities(info.entities.clone().unwrap_or_default());
@@ -1217,17 +1235,51 @@ impl Account for MtprotoAccount {
     }
 }
 
+/// Upload one file without sending it. A `watch` that breaks, on the way or after the last byte, ends it with
+/// [`TransferError::Cancelled`]: parts no message refers to are dropped by Telegram.
+#[expect(
+    clippy::future_not_send,
+    reason = "driven by `block_on` on the calling thread; the watcher is not shared"
+)]
+async fn upload(
+    client: &Client,
+    data: Vec<u8>,
+    size: usize,
+    name: String,
+    watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+) -> CallResult<Uploaded> {
+    let mut stream = Counted::new(data, watch);
+    let uploaded = client.upload_stream(&mut stream, size, name).await;
+    if stream.cancelled {
+        return Err(TransferError::Cancelled);
+    }
+    let uploaded = uploaded.map_err(|e| map_error(&InvocationError::Io(e)))?;
+    let total = u64::try_from(size).unwrap_or(u64::MAX);
+    let all = FileBytes {
+        upload: true,
+        done: total,
+        total,
+    };
+    if (stream.watch)(all).is_break() {
+        return Err(TransferError::Cancelled);
+    }
+    Ok(uploaded)
+}
+
 /// A file being uploaded, telling how much of it the upload has taken.
 struct Counted<'w> {
     data: Cursor<Vec<u8>>,
-    watch: &'w mut dyn FnMut(FileBytes),
+    watch: &'w mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+    /// `watch` broke: the reading fails from here on.
+    cancelled: bool,
 }
 
 impl<'w> Counted<'w> {
-    fn new(data: Vec<u8>, watch: &'w mut dyn FnMut(FileBytes)) -> Self {
+    fn new(data: Vec<u8>, watch: &'w mut dyn FnMut(FileBytes) -> ControlFlow<()>) -> Self {
         Self {
             data: Cursor::new(data),
             watch,
+            cancelled: false,
         }
     }
 }
@@ -1238,16 +1290,23 @@ impl tokio::io::AsyncRead for Counted<'_> {
         cx: &mut Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        if self.cancelled {
+            return Poll::Ready(Err(std::io::Error::other("stopped on request")));
+        }
         let before = buf.filled().len();
         let read = Pin::new(&mut self.data).poll_read(cx, buf);
         if buf.filled().len() > before {
             let done = self.data.position();
             let total = u64::try_from(self.data.get_ref().len()).unwrap_or(u64::MAX);
-            (self.watch)(FileBytes {
+            let now = FileBytes {
                 upload: true,
                 done,
                 total,
-            });
+            };
+            if (self.watch)(now).is_break() {
+                self.cancelled = true;
+                return Poll::Ready(Err(std::io::Error::other("stopped on request")));
+            }
         }
         read
     }

@@ -1,7 +1,8 @@
 //! The transfer loop: walk the plan, forward first, download and send a copy when forwarding is refused, obey
-//! `FLOOD_WAIT`, save the resume state, stop on request. This loop never deletes a source message; the optional deletion is the separate step in
+//! `FLOOD_WAIT`, save the resume state, stop on request (also in the middle of one file). This loop never deletes a source message; the optional deletion is the separate step in
 //! [`crate::cleanup`].
 
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
@@ -44,7 +45,7 @@ impl Sleeper for SaveBeforeWait<'_> {
     }
 }
 
-/// A request to stop at the next item (pause). Resuming is running the same plan again: the state skips what is done.
+/// A request to stop (pause): the file in flight is dropped, else the loop ends before the next item. Resuming is running the same plan again: the state skips what is done.
 #[derive(Debug, Default)]
 pub struct Control {
     stop: AtomicBool,
@@ -59,7 +60,8 @@ impl Control {
         }
     }
 
-    /// Ask the loop to stop after the current item.
+    /// Ask the loop to stop. A download or upload of a file ends at its next chunk; a send or forward that
+    /// Telegram is already doing is finished and counted.
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }
@@ -73,6 +75,24 @@ impl Control {
     #[must_use]
     pub fn stop_requested(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// The answer to a watcher of a long call: end it when a stop was asked for.
+    pub fn flow(&self) -> ControlFlow<()> {
+        if self.stop_requested() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
+    /// [`TransferError::Cancelled`] when a stop was asked for: checked before a step that has sent nothing yet.
+    fn check(&self) -> CallResult<()> {
+        if self.stop_requested() {
+            Err(TransferError::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -254,12 +274,14 @@ pub fn run(
             job,
             account,
             &mut saving,
+            control,
             &mut progress.forward_restricted,
             &mut |file| {
                 on_progress(&Progress {
                     file: Some(file),
                     ..before
                 });
+                control.flow()
             },
         );
         if let Some(e) = saving.failed {
@@ -284,6 +306,11 @@ pub fn run(
             Err(TransferError::FloodWait { seconds }) => {
                 store.save(&state)?;
                 return Ok((Outcome::FloodWait { seconds }, progress));
+            }
+            // Nothing of this item was sent: it stays unmarked and the next run moves it.
+            Err(TransferError::Cancelled) => {
+                store.save(&state)?;
+                return Ok((Outcome::Interrupted, progress));
             }
             Err(TransferError::Fatal(message)) => {
                 store.save(&state)?;
@@ -332,6 +359,7 @@ fn reason(e: &TransferError) -> &'static str {
         TransferError::Transient(_) | TransferError::FloodWait { .. } => "transient",
         TransferError::ForwardRestricted => "restricted",
         TransferError::Unsupported(_) => "unsupported",
+        TransferError::Cancelled => "cancelled",
         TransferError::Fatal(_) => "fatal",
     }
 }
@@ -342,8 +370,9 @@ fn copy_one(
     job: &Job<'_>,
     account: &mut dyn Account,
     sleeper: &mut dyn Sleeper,
+    control: &Control,
     restricted: &mut bool,
-    watch: &mut dyn FnMut(FileBytes),
+    watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
 ) -> CallResult<Method> {
     let item = entry.first();
     let ids: Vec<_> = entry.items.iter().map(|m| m.id).collect();
@@ -367,18 +396,24 @@ fn copy_one(
         // Download everything first: a failure here sends nothing, so no half album reaches the destination.
         let mut files = Vec::with_capacity(entry.items.len());
         for m in &entry.items {
-            let data = retry(&job.policy, sleeper, || account.download_watched(m, watch))?;
+            let data = retry(&job.policy, sleeper, || {
+                control.check()?;
+                account.download_watched(m, watch)
+            })?;
             files.push((m.clone(), data));
         }
         retry(&job.policy, sleeper, || {
+            control.check()?;
             account.send_album_watched(&files, job.to, watch)
         })?;
         return Ok(Method::Reupload);
     }
     let data = retry(&job.policy, sleeper, || {
+        control.check()?;
         account.download_watched(item, watch)
     })?;
     retry(&job.policy, sleeper, || {
+        control.check()?;
         account.send_copy_watched(item, data.clone(), job.to, watch)
     })?;
     Ok(Method::Reupload)

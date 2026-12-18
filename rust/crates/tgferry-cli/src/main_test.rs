@@ -458,6 +458,14 @@ fn in_order(said: &str, expected: &[&str]) {
 }
 
 #[test]
+fn the_chat_list_and_the_destination_read_show_a_count() {
+    let mut account = big_account(3);
+    account.add_chat(8, "Full", ChatKind::Group, false, 4);
+    let (_, said) = said_on(&mut account, &["copy", "--from", "7", "--to", "8"]);
+    in_order(&said, &["chats so far", "destination messages read"]);
+}
+
+#[test]
 fn a_copy_names_each_step_and_counts_while_reading_and_moving() {
     let mut account = big_account(250);
     account.flood_after = Some((3, 90));

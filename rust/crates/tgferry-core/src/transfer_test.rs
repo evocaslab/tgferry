@@ -514,3 +514,113 @@ fn a_copied_file_reports_its_bytes_between_the_items() {
     // A handled item is reported without a file.
     assert_eq!(seen.last(), Some(&None));
 }
+
+/// A run that presses stop at the first file progress `when` accepts.
+fn stopped_at(
+    a: &mut FakeAccount,
+    plan: &CopyPlan,
+    store: &mut MemoryStore,
+    when: impl Fn(&FileBytes) -> bool,
+) -> (Outcome, Progress) {
+    a.report_bytes = true;
+    let control = Control::new();
+    run(
+        &job(plan),
+        a,
+        store,
+        &mut RecordingSleeper::default(),
+        &control,
+        &mut |p| {
+            if p.file.as_ref().is_some_and(&when) {
+                control.request_stop();
+            }
+        },
+    )
+    .expect("run")
+}
+
+/// The source message ids of the single copies and of the albums' items, in send order.
+fn copied_ids(a: &FakeAccount) -> Vec<i32> {
+    a.sent
+        .iter()
+        .flat_map(|s| match s {
+            Sent::Copied { message, .. } => vec![*message],
+            Sent::Album { items, .. } => items.iter().map(|item| item.message).collect(),
+            Sent::Forwarded { messages, .. } => messages.clone(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_stop_in_the_middle_of_a_file_sends_nothing_of_it_and_a_resume_sends_it_once() {
+    // Half way down, half way up, and after the last uploaded byte but before the send.
+    let points: [fn(&FileBytes) -> bool; 3] = [
+        |f| !f.upload && f.done < f.total,
+        |f| f.upload && f.done < f.total,
+        |f| f.upload && f.done == f.total,
+    ];
+    for when in points {
+        let mut a = account();
+        let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+        let mut store = MemoryStore::default();
+        let (out, p) = stopped_at(&mut a, &plan, &mut store, when);
+        assert_eq!(out, Outcome::Interrupted);
+        assert_eq!((p.done, p.failed), (0, 0));
+        assert_eq!(a.sent, Vec::new());
+        assert_eq!((store.state.done.len(), store.state.failed.len()), (0, 0));
+        assert!(store.saves > 0);
+
+        let (out, p) = go(&mut a, &plan, &mut store).expect("resume");
+        assert_eq!(out, Outcome::Finished);
+        assert_eq!((p.done, p.already), (2, 0));
+        assert_eq!(copied_ids(&a), vec![1, 2]);
+    }
+}
+
+#[test]
+fn a_send_already_started_is_finished_and_counted() {
+    let mut a = account();
+    let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    let mut store = MemoryStore::default();
+    let control = std::sync::Arc::new(Control::new());
+    a.press_in_send = Some(std::sync::Arc::clone(&control));
+    let (out, p) = run(
+        &job(&plan),
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &control,
+        &mut |_| {},
+    )
+    .expect("run");
+    assert_eq!(out, Outcome::Interrupted);
+    assert_eq!((p.done, store.state.done.len()), (1, 1));
+
+    a.press_in_send = None;
+    let (_, p) = go(&mut a, &plan, &mut store).expect("resume");
+    assert_eq!((p.done, p.already), (2, 1));
+    assert_eq!(copied_ids(&a), vec![1, 2]);
+}
+
+#[test]
+fn a_stop_in_an_album_sends_none_of_it_and_a_resume_sends_it_whole() {
+    let (mut a, id) = album_account(true);
+    let plan = plan_of(&a, id, &ContentFilter::all());
+    let mut store = MemoryStore::default();
+    // The first item of the plan is a single photo: stop in the upload of the album after it.
+    let ups = std::cell::Cell::new(0);
+    let (out, p) = stopped_at(&mut a, &plan, &mut store, |f| {
+        if f.upload && f.done == f.total {
+            ups.set(ups.get() + 1);
+        }
+        ups.get() == 3
+    });
+    assert_eq!(out, Outcome::Interrupted);
+    assert_eq!((p.done, a.sent.len()), (1, 1));
+
+    let (out, _) = go(&mut a, &plan, &mut store).expect("resume");
+    assert_eq!(out, Outcome::Finished);
+    let ids = copied_ids(&a);
+    let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!((ids.len(), unique.len()), (16, 16));
+}

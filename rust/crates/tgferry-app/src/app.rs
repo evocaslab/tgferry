@@ -1836,7 +1836,7 @@ impl App {
                         present: u32_of(out.present),
                     };
                 }
-                chunk::Event::Destination => {}
+                chunk::Event::Destination | chunk::Event::DestinationRead { .. } => {}
             },
         )
         .map_err(|e| e.to_string())?;

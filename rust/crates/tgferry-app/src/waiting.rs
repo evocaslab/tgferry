@@ -485,7 +485,8 @@ impl App {
         Some(waits)
     }
 
-    /// Stop: a running transfer after the current item, a waiting one at once. Resume continues it.
+    /// Stop: a running transfer drops the file in flight (a send already started is finished), a waiting one stops
+    /// at once. Resume continues it.
     pub fn transfer_pause(&self) -> Result<TransferStatus, ApiError> {
         let mut slot = lock(&self.inner.transfer)?;
         if slot.busy {

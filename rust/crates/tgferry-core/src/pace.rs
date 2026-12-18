@@ -2,6 +2,7 @@
 //! user accounts, so the intervals are a judgement (the README says which). After a wait the interval doubles, up to a
 //! cap; every [`CALM`] successes in a row take a fifth off it again, never below the default.
 
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use crate::chunk::{MessagePage, Query};
@@ -200,6 +201,24 @@ impl<C: Clock> Account for Paced<'_, C> {
         })
     }
 
+    fn chats_watched(
+        &mut self,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<ChatInfo>> {
+        self.inner.chats_watched(watch)
+    }
+
+    fn recent_messages_watched(
+        &mut self,
+        chat: ChatId,
+        limit: usize,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<Message>> {
+        paced(&mut self.history, &mut self.clock, || {
+            self.inner.recent_messages_watched(chat, limit, watch)
+        })
+    }
+
     fn chat_content(&mut self, chat: ChatId) -> CallResult<ContentStats> {
         self.inner.chat_content(chat)
     }
@@ -260,7 +279,7 @@ impl<C: Clock> Account for Paced<'_, C> {
     fn download_watched(
         &mut self,
         message: &Message,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<Vec<u8>> {
         self.inner.download_watched(message, watch)
     }
@@ -270,7 +289,7 @@ impl<C: Clock> Account for Paced<'_, C> {
         message: &Message,
         data: Vec<u8>,
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
             self.inner.send_copy_watched(message, data, to, watch)
@@ -281,7 +300,7 @@ impl<C: Clock> Account for Paced<'_, C> {
         &mut self,
         items: &[(Message, Vec<u8>)],
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
             self.inner.send_album_watched(items, to, watch)
