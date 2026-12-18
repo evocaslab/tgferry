@@ -14,7 +14,7 @@
     "check": "vue-tsc --noEmit && eslint --max-warnings 0 src tests e2e && vitest run"
   },
   "dependencies": {
-    "@evocaslab/ui": "github:evocaslab/ui#v0.69.1",
+    "@evocaslab/ui": "github:evocaslab/ui#v0.69.3",
     "@tauri-apps/api": "^2.13.0",
     "vue": "^3.5.47"
   },
