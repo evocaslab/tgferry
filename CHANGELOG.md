@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.43] - 2026-12-18
+
 ### Added
 
 - The transfer form says whether a saved position exists for the chosen chats and selection, how many messages are
