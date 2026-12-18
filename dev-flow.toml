@@ -1,4 +1,29 @@
 # This repo's development flow (HQ practices/dev-flow.md, "dev-flow.toml"). The tiers are in AGENTS.md.
 
 kind = "desktop-app"
-tool = "0.4.0" # the checker (`tierline check`), the same pin as the `dev-flow` hook
+tool = "0.5.0" # the checker (`tierline check`), the same pin as the `dev-flow` hook
+
+# Zones and periodic tiers (HQ practices/gate-tiers.md). Shadow mode: `tierline select` only reports what it would
+# skip; `enforce` needs a shadow week with 0 "would skip but failed", the maintainer's yes and a `Gate-change:` commit.
+[select]
+unmapped = "run" # a path in no zone runs every zoned hook
+mode = "shadow"
+
+# The Rust code and the files it compiles in (`include_str!`: texts, guides).
+[select.zones.cargo-clippy]
+needs = ['^rust/', '^assets/i18n/', '^docs/GUIDE(\.en)?\.md$']
+safe = ['^app/ui/', '^assets/', '^brand/', '^docs/', '^[^/]+\.md$']
+
+# The UI, its generated types and the files its tests read. The Rust side of the types is the Rust test
+# `bindings_are_current`, which this hook does not run.
+[select.zones.app-ui-check]
+needs = ['^app/ui/', '^assets/i18n/', '^assets/logo\.svg$']
+safe = ['^rust/', '^assets/', '^brand/', '^docs/', '^[^/]+\.md$']
+
+# The full gate on every push to main (job `gate` of app.yml); the release job needs it.
+[periodic.main]
+command = "just q-check"
+cadence = "merge"
+max-age = 604800
+blocks = "release"
+covers = ["cargo-clippy", "app-ui-check"]
