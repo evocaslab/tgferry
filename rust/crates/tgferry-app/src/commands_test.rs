@@ -264,9 +264,8 @@ fn count_until_done(app: &App) -> Vec<Value> {
     }
 }
 
-#[test]
-fn the_status_counts_each_reason_a_message_is_left_out_for() {
-    let dir = tempfile::tempdir().expect("tempdir");
+/// Chats 20 and 21: the source holds two repeats of its first file, three expired messages and one the destination has.
+fn left_out_app(dir: &std::path::Path) -> App {
     let factory: crate::session::Factory = Box::new(move |_| {
         let mut fake = tgferry_core::fake::FakeAccount::demo();
         for (id, title, messages) in [(20, "Source", 7), (21, "Destination", 1)] {
@@ -291,7 +290,13 @@ fn the_status_counts_each_reason_a_message_is_left_out_for() {
         }
         Ok(Box::new(crate::session::DemoSession::with_account(fake)))
     });
-    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+#[test]
+fn the_status_counts_each_reason_a_message_is_left_out_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = left_out_app(dir.path());
     log_in(&app);
     start(&app, 20, 21, &ALL);
     app.wait_idle();
@@ -691,6 +696,36 @@ fn a_paged_transfer_searches_by_page_and_a_second_run_copies_nothing_again() {
             (json!("finished"), json!(0), json!(0))
         );
     }
+}
+
+#[test]
+fn a_paged_run_counts_what_it_left_out_as_a_run_planned_at_once_does() {
+    let counts = |page: Option<u32>| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app = left_out_app(dir.path());
+        log_in(&app);
+        // The second run meets what the first one moved: that is no duplicate.
+        let mut runs = Vec::new();
+        for _ in 0..2 {
+            let mut request =
+                json!({"from": 20, "to": 21, "kinds": ALL, "copy_without_label": false});
+            if let Some(size) = page {
+                request["page_size"] = json!(size);
+                // Without this the second run goes on from the saved position and reads nothing.
+                request["restart"] = json!(true);
+            }
+            call(&app, "transfer_start", request);
+            app.wait_idle();
+            let s = call(&app, "transfer_status", Value::Null);
+            runs.push((
+                field(&s, "skipped_repeated"),
+                field(&s, "skipped_expired"),
+                field(&s, "skipped_present"),
+            ));
+        }
+        runs
+    };
+    assert_eq!(counts(Some(2)), counts(None));
 }
 
 #[test]

@@ -193,6 +193,54 @@ pub enum Event<'a> {
     },
     /// An item was handled: the counters of the whole run so far.
     Progress(&'a Progress),
+    /// A page was planned: what the whole run has left out so far.
+    LeftOut(LeftOut),
+}
+
+/// Matches a run left out, by reason, counted as a run planned at once counts them: what an earlier run moved is
+/// not a duplicate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// The same file or text as an earlier match of this run.
+    pub duplicates: u64,
+    /// Expired.
+    pub expired: u64,
+    /// Already in the destination.
+    pub present: u64,
+}
+
+/// The left-out counts of a run, from its own matches alone.
+#[derive(Default)]
+struct Tally {
+    matched: Dedupe,
+    left_out: LeftOut,
+}
+
+impl Tally {
+    /// Count one page and return the totals of the run so far.
+    fn add(
+        &mut self,
+        job: &ChunkJob<'_>,
+        page: &[Message],
+        present: &Present,
+    ) -> Result<LeftOut, plan::PlanError> {
+        let counted = plan::build_skipping(
+            job.source,
+            page,
+            &job.query.filter,
+            &self.matched,
+            job.copy_without_label,
+            &plan::Limits::default(),
+            present,
+        )?;
+        for m in counted.entries.iter().flat_map(|e| &e.items) {
+            self.matched.insert(&m.unique_id);
+        }
+        self.left_out.duplicates += counted.skipped_duplicates;
+        self.left_out.expired += counted.skipped_expired;
+        self.left_out.present += counted.skipped_present;
+        Ok(self.left_out)
+    }
 }
 
 /// Passes the waits on and remembers whether Telegram asked for one.
@@ -366,6 +414,7 @@ pub fn run_watched(
             Err(other) => return Err(other.into()),
         };
     let mut known: Dedupe = saved.copied;
+    let mut tally = Tally::default();
     let mut total = Progress::default();
     let mut stats = ChunkStats::default();
     let mut pinned = false;
@@ -399,11 +448,10 @@ pub fn run_watched(
             &plan::Limits::default(),
             &present,
         )?;
+        watch(Event::LeftOut(tally.add(job, &chunk.messages, &present)?));
         // Kept here, not read back from the state file: a page's files count as seen for the pages after it.
-        for entry in &plan.entries {
-            for m in &entry.items {
-                known.insert(&m.unique_id);
-            }
+        for m in plan.entries.iter().flat_map(|e| &e.items) {
+            known.insert(&m.unique_id);
         }
         let mut base = total;
         base.chunk = stats.pages;

@@ -681,6 +681,7 @@ fn paged(
                 "page {page}: {messages} messages match ({matched} so far)"
             ));
         }
+        chunk::Event::LeftOut(_) => {}
         chunk::Event::Progress(p) => {
             screen.count(format_args!(
                 "page {}: {}/{} units done so far, {} failed{}",
