@@ -29,8 +29,8 @@ use tgferry_core::traits::{Account, CallResult};
 use tgferry_core::transfer::{self, Control, Job, Outcome};
 use tgferry_core::waits::WaitLog;
 
-/// Ctrl+C: the first press asks the run to stop after the current item (the state is saved, a rerun goes on); the
-/// second ends the process at once.
+/// Ctrl+C: the first press asks the run to stop (a file in flight is dropped, a send Telegram already does is
+/// finished; the state is saved, a rerun goes on); the second ends the process at once.
 static STOP: Control = Control::new();
 
 #[path = "countdown.rs"]
@@ -471,7 +471,12 @@ fn list_chats(
     screen: &Screen<'_>,
 ) -> Result<Vec<ChatInfo>, CliError> {
     screen.line(format_args!("listing the chats..."));
-    let chats = waited(sleeper, || account.chats())?;
+    let chats = waited(sleeper, || {
+        account.chats_watched(&mut |listed| {
+            screen.count(format_args!("  {listed} chats so far"));
+            STOP.flow()
+        })
+    })?;
     screen.line(format_args!("{} chats listed", chats.len()));
     Ok(chats)
 }
@@ -580,7 +585,12 @@ fn copy_on(
     // The newest part of the destination: a file already there (an interrupted earlier run, or put by hand)
     // is not sent again.
     screen.line(format_args!("reading the destination's newest messages..."));
-    let present = waited(sleeper, || present::read(account, to))?;
+    let present = waited(sleeper, || {
+        present::read_watched(account, to, &mut |read| {
+            screen.count(format_args!("  {read} destination messages read"));
+            STOP.flow()
+        })
+    })?;
     let plan = plan::build_skipping(
         source,
         &messages,
@@ -674,6 +684,9 @@ fn paged(
         chunk::Event::Destination => {
             screen.line(format_args!("reading the destination's newest messages..."));
         }
+        chunk::Event::DestinationRead { messages } => {
+            screen.count(format_args!("  {messages} destination messages read"));
+        }
         chunk::Event::Reading { page } => screen.line(format_args!("reading page {page}...")),
         chunk::Event::Read { page, messages } => {
             matched += messages;
@@ -694,8 +707,8 @@ fn paged(
         }
     };
     if dry_run {
-        let found =
-            chunk::survey_watched(job, account, store, sleeper, &mut watch).map_err(chunk_error)?;
+        let found = chunk::survey_watched(job, account, store, sleeper, &STOP, &mut watch)
+            .map_err(chunk_error)?;
         writeln!(
             out,
             "plan: {} messages ({} albums) ({} bytes) in {} pages of up to {}; skipped: {} duplicates, {} expired, {} at the destination",
@@ -862,7 +875,7 @@ fn main() -> ExitCode {
         }
         STOP.request_stop();
         if let Err(e) = std::io::stderr().write_all(
-            b"\nstopping after the current item (press Ctrl+C again to quit at once)...\n",
+            b"\nstopping; a file in flight is dropped and sent on the next run (Ctrl+C again quits at once)...\n",
         ) {
             tracing::debug!("could not say that the run is stopping: {e}");
         }

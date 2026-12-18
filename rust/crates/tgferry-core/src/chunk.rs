@@ -179,6 +179,11 @@ pub struct ChunkStats {
 pub enum Event<'a> {
     /// The newest messages of the destination are about to be read.
     Destination,
+    /// So many of them are read.
+    DestinationRead {
+        /// Messages read so far.
+        messages: usize,
+    },
     /// Page `page` (from 1) is about to be read.
     Reading {
         /// The page.
@@ -315,6 +320,32 @@ fn read_chunk(
     })
 }
 
+/// How a run ends when the destination window was not read.
+fn unread(error: TransferError) -> Result<(Outcome, Progress, ChunkStats), ChunkError> {
+    let outcome = match error {
+        TransferError::FloodWait { seconds } => Outcome::FloodWait { seconds },
+        TransferError::Cancelled => Outcome::Interrupted,
+        other => return Err(other.into()),
+    };
+    Ok((outcome, Progress::default(), ChunkStats::default()))
+}
+
+/// The destination window, counted on the way; `control` ends it.
+fn read_present(
+    job: &ChunkJob<'_>,
+    account: &mut dyn Account,
+    sleeper: &mut dyn Sleeper,
+    control: &Control,
+    watch: &mut dyn FnMut(Event<'_>),
+) -> CallResult<Present> {
+    backoff::retry(&job.policy, sleeper, || {
+        present::read_watched(account, job.to, &mut |messages| {
+            watch(Event::DestinationRead { messages });
+            control.flow()
+        })
+    })
+}
+
 fn absorb(total: &mut Progress, part: &Progress) {
     total.total += part.total;
     total.done += part.done;
@@ -404,15 +435,10 @@ pub fn run_watched(
         seen: false,
     };
     watch(Event::Destination);
-    let present: Present =
-        match backoff::retry(&job.policy, sleeper, || present::read(account, job.to)) {
-            Ok(present) => present,
-            Err(TransferError::FloodWait { seconds }) => {
-                let outcome = Outcome::FloodWait { seconds };
-                return Ok((outcome, Progress::default(), ChunkStats::default()));
-            }
-            Err(other) => return Err(other.into()),
-        };
+    let present = match read_present(job, account, sleeper, control, watch) {
+        Ok(present) => present,
+        Err(error) => return unread(error),
+    };
     let mut known: Dedupe = saved.copied;
     let mut tally = Tally::default();
     let mut total = Progress::default();
@@ -519,7 +545,7 @@ pub fn survey(
     store: &dyn ResumeStore,
     sleeper: &mut dyn Sleeper,
 ) -> Result<Survey, ChunkError> {
-    survey_watched(job, account, store, sleeper, &mut |_| {})
+    survey_watched(job, account, store, sleeper, &Control::new(), &mut |_| {})
 }
 
 /// [`survey`], telling `watch` every page.
@@ -531,6 +557,7 @@ pub fn survey_watched(
     account: &mut dyn Account,
     store: &dyn ResumeStore,
     sleeper: &mut dyn Sleeper,
+    control: &Control,
     watch: &mut dyn FnMut(Event<'_>),
 ) -> Result<Survey, ChunkError> {
     let size = job.page_size.max(MIN_PAGE);
@@ -546,11 +573,15 @@ pub fn survey_watched(
             .map(|c| c.after)
     };
     watch(Event::Destination);
-    let present = backoff::retry(&job.policy, sleeper, || present::read(account, job.to))?;
+    let present = match read_present(job, account, sleeper, control, watch) {
+        Ok(present) => present,
+        Err(TransferError::Cancelled) => return Err(ChunkError::Stopped),
+        Err(other) => return Err(other.into()),
+    };
     let mut known = state.copied;
     let mut out = Survey::default();
     loop {
-        if sleeper.cancelled() {
+        if sleeper.cancelled() || control.stop_requested() {
             return Err(ChunkError::Stopped);
         }
         watch(Event::Reading {

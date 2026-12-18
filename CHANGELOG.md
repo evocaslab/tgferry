@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Pause and Cancel in the app, and the first Ctrl+C in the command line, now stop the download or upload of the file in
+  progress; it is not counted as moved and is moved again on resume. A message Telegram is already sending is finished.
+- The command line shows a count while it lists the chats and while it reads the destination's newest messages, and
+  Ctrl+C stops both.
+
 ## [0.2.44] - 2026-12-18
 
 ### Fixed

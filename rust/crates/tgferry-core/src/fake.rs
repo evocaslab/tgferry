@@ -2,6 +2,7 @@
 //! CLI's `--demo` and the app's demo mode.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::model::{
 };
 use crate::overview::{ChatCounts, HistoryPage};
 use crate::traits::{Account, CallResult, FileBytes, TransferError, page_of};
+use crate::transfer::Control;
 
 /// A fake login: any phone with 5 or more characters; code `00000` is wrong, code `22222` asks for the 2FA password,
 /// which is `demo`; every other code logs in.
@@ -158,6 +160,8 @@ pub struct FakeAccount {
     pub unforwardable: BTreeSet<MessageId>,
     /// Tell byte progress (half, then all) of each download and upload.
     pub report_bytes: bool,
+    /// Ask this control to stop while a single copy's send is running: the user presses when it is too late.
+    pub press_in_send: Option<Arc<Control>>,
     /// Sends the account accepted.
     pub sent: Vec<Sent>,
     /// Chats whose forward is refused (as `restrict saving content` does).
@@ -370,6 +374,26 @@ impl Account for FakeAccount {
         Ok(self.chats.clone())
     }
 
+    fn chats_watched(
+        &mut self,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<ChatInfo>> {
+        let chats = self.chats()?;
+        tell_counts(chats.len(), watch)?;
+        Ok(chats)
+    }
+
+    fn recent_messages_watched(
+        &mut self,
+        chat: ChatId,
+        limit: usize,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<Message>> {
+        let read = self.recent_messages(chat, limit)?;
+        tell_counts(read.len(), watch)?;
+        Ok(read)
+    }
+
     fn recent_chats(&mut self, limit: usize) -> CallResult<Vec<ChatInfo>> {
         self.calls.recent += 1;
         self.scripted()?;
@@ -474,11 +498,11 @@ impl Account for FakeAccount {
     fn download_watched(
         &mut self,
         message: &Message,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<Vec<u8>> {
         let data = self.download(message)?;
         if self.report_bytes {
-            tell_halves(false, message.size, watch);
+            tell_halves(false, message.size, watch)?;
         }
         Ok(data)
     }
@@ -488,12 +512,26 @@ impl Account for FakeAccount {
         message: &Message,
         data: Vec<u8>,
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         if self.report_bytes {
-            tell_halves(true, message.size, watch);
+            tell_halves(true, message.size, watch)?;
         }
         self.send_copy(message, data, to)
+    }
+
+    fn send_album_watched(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+    ) -> CallResult<()> {
+        if self.report_bytes {
+            for (message, _) in items {
+                tell_halves(true, message.size, watch)?;
+            }
+        }
+        self.send_album(items, to)
     }
 
     fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
@@ -531,6 +569,9 @@ impl Account for FakeAccount {
 
     fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
         self.scripted()?;
+        if let Some(control) = &self.press_in_send {
+            control.request_stop();
+        }
         self.sent.push(Sent::Copied {
             chat: message.chat,
             message: message.id,
@@ -564,13 +605,31 @@ impl Account for FakeAccount {
     }
 }
 
-/// Byte progress as a fake tells it.
-fn tell_halves(upload: bool, total: u64, watch: &mut dyn FnMut(FileBytes)) {
+/// Byte progress as a fake tells it; ends at the half the watcher breaks on.
+fn tell_halves(
+    upload: bool,
+    total: u64,
+    watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+) -> CallResult<()> {
     for done in [total / 2, total] {
-        watch(FileBytes {
+        let now = FileBytes {
             upload,
             done,
             total,
-        });
+        };
+        if watch(now).is_break() {
+            return Err(TransferError::Cancelled);
+        }
     }
+    Ok(())
+}
+
+/// A listing's count as a fake tells it: one by one.
+fn tell_counts(count: usize, watch: &mut dyn FnMut(usize) -> ControlFlow<()>) -> CallResult<()> {
+    for read in 1..=count {
+        if watch(read).is_break() {
+            return Err(TransferError::Cancelled);
+        }
+    }
+    Ok(())
 }

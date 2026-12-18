@@ -14,6 +14,7 @@
 //! An album is present only when every one of its members is: [`crate::plan::build_skipping`] decides that.
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 
 use crate::model::{ChatId, Message};
 use crate::traits::{Account, CallResult, DESTINATION_WINDOW};
@@ -23,8 +24,20 @@ use crate::traits::{Account, CallResult, DESTINATION_WINDOW};
 /// # Errors
 /// Whatever the client's [`Account::recent_messages`] call fails with.
 pub fn read(account: &mut dyn Account, destination: ChatId) -> CallResult<Present> {
+    read_watched(account, destination, &mut |_| ControlFlow::Continue(()))
+}
+
+/// [`read`], telling `watch` how many messages are read so far; [`ControlFlow::Break`] ends the read.
+///
+/// # Errors
+/// As [`read`], and [`crate::traits::TransferError::Cancelled`] when `watch` breaks.
+pub fn read_watched(
+    account: &mut dyn Account,
+    destination: ChatId,
+    watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+) -> CallResult<Present> {
     account
-        .recent_messages(destination, DESTINATION_WINDOW)
+        .recent_messages_watched(destination, DESTINATION_WINDOW, watch)
         .map(|window| Present::from_messages(&window))
 }
 

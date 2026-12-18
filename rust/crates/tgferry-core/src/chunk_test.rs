@@ -332,3 +332,42 @@ fn a_page_whose_messages_all_fail_does_not_stop_the_run() {
     // The cursor stays before the failed page, so the next run tries it again.
     assert_eq!(store.state.cursor, None);
 }
+
+#[test]
+fn a_stop_while_reading_the_destination_ends_the_run_and_the_dry_run() {
+    let mut a = account(5);
+    a.add_chat(TO, "destination", ChatKind::Group, false, 3);
+    let mut store = MemoryStore::default();
+    let query = everything();
+    let source = src(&a);
+    let j = job(&source, &query, 40);
+    let control = Control::new();
+    let mut counts = Vec::new();
+    let (outcome, progress, _) = run_watched(
+        &j,
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &control,
+        &mut |event| {
+            if let Event::DestinationRead { messages } = event {
+                counts.push(messages);
+                control.request_stop();
+            }
+        },
+    )
+    .expect("run");
+    assert_eq!((outcome, progress.done), (Outcome::Interrupted, 0));
+    assert_eq!(counts, vec![1]);
+    assert!(a.sent.is_empty() && store.state.cursor.is_none());
+
+    let stopped = survey_watched(
+        &j,
+        &mut a,
+        &store,
+        &mut RecordingSleeper::default(),
+        &control,
+        &mut |_| {},
+    );
+    assert!(matches!(stopped, Err(ChunkError::Stopped)));
+}

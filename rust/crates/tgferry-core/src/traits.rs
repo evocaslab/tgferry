@@ -1,5 +1,7 @@
 //! What the transfer needs from Telegram, as traits. The real `MTProto` client and the test fakes both implement them.
 
+use std::ops::ControlFlow;
+
 use crate::chat_ref;
 use crate::chunk::{MessagePage, Query, page_after};
 use crate::model::{ChatId, ChatInfo, ContentFilter, ContentStats, Message, MessageId};
@@ -47,6 +49,9 @@ pub enum TransferError {
     /// This message cannot be copied by download and re-send (a poll, a location, a contact): not retried, reported.
     #[error("cannot be copied: {0}")]
     Unsupported(String),
+    /// The user stopped the call: a watcher answered [`ControlFlow::Break`]. Nothing was sent; never retried.
+    #[error("stopped on request")]
+    Cancelled,
     /// Nothing to retry: bad session, banned, logic error.
     #[error("fatal: {0}")]
     Fatal(String),
@@ -76,6 +81,18 @@ pub trait Account {
     /// Every dialog with its counts per content kind (dry run: reads message metadata, downloads nothing). On a big
     /// account this is many requests: the pickers use [`Account::recent_chats`] and [`Account::search_chats`].
     fn chats(&mut self) -> CallResult<Vec<ChatInfo>>;
+    /// [`Account::chats`], telling `watch` how many chats are listed so far; [`ControlFlow::Break`] ends the
+    /// listing with [`TransferError::Cancelled`]. A client that cannot count on the way tells the total at the end.
+    fn chats_watched(
+        &mut self,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<ChatInfo>> {
+        let chats = self.chats()?;
+        match watch(chats.len()) {
+            ControlFlow::Continue(()) => Ok(chats),
+            ControlFlow::Break(()) => Err(TransferError::Cancelled),
+        }
+    }
     /// The first `limit` dialogs in Telegram's order (pinned first, then the latest activity). The real client asks
     /// for one page; the default takes them from [`Account::chats`].
     fn recent_chats(&mut self, limit: usize) -> CallResult<Vec<ChatInfo>> {
@@ -126,6 +143,20 @@ pub trait Account {
         let cut = all.len().saturating_sub(limit);
         all.drain(..cut);
         Ok(all)
+    }
+    /// [`Account::recent_messages`], telling `watch` how many are read so far; [`ControlFlow::Break`] ends the read
+    /// with [`TransferError::Cancelled`].
+    fn recent_messages_watched(
+        &mut self,
+        chat: ChatId,
+        limit: usize,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<Message>> {
+        let read = self.recent_messages(chat, limit)?;
+        match watch(read.len()) {
+            ControlFlow::Continue(()) => Ok(read),
+            ControlFlow::Break(()) => Err(TransferError::Cancelled),
+        }
     }
     /// Count and size per content kind of one chat. The default reads the whole history; a client whose
     /// [`Account::chats`] already carries counts may answer cheaper.
@@ -192,22 +223,24 @@ pub trait Account {
     /// [`crate::model::ALBUM_MAX`]) to `to` as one album, each caption on the item it came from. All or nothing: on an
     /// error no part of the album was sent, so the caller retries the whole album.
     fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()>;
-    /// [`Account::download`], telling `watch` how far it is. A client without byte progress says nothing.
+    /// [`Account::download`], telling `watch` how far it is. A client without byte progress says nothing. When
+    /// `watch` answers [`ControlFlow::Break`] the download ends with [`TransferError::Cancelled`].
     fn download_watched(
         &mut self,
         message: &Message,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<Vec<u8>> {
         let _ = watch;
         self.download(message)
     }
-    /// [`Account::send_copy`], telling `watch` how far the upload is.
+    /// [`Account::send_copy`], telling `watch` how far the upload is. [`ControlFlow::Break`] ends the call with
+    /// [`TransferError::Cancelled`] and nothing sent; once the final send has started, `watch` is not asked again.
     fn send_copy_watched(
         &mut self,
         message: &Message,
         data: Vec<u8>,
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         let _ = watch;
         self.send_copy(message, data, to)
@@ -217,7 +250,7 @@ pub trait Account {
         &mut self,
         items: &[(Message, Vec<u8>)],
         to: ChatId,
-        watch: &mut dyn FnMut(FileBytes),
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         let _ = watch;
         self.send_album(items, to)
