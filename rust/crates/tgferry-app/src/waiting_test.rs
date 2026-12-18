@@ -14,6 +14,11 @@ use crate::session::{DemoSession, Factory};
 
 /// A logged-in demo account whose first search pages fail with a wait of each of `waits` seconds.
 fn app(dir: &std::path::Path, waits: &'static [u32]) -> App {
+    slow_app(dir, waits, Duration::ZERO)
+}
+
+/// The same, taking `delay` over each item, so a run can be paused in the middle.
+fn slow_app(dir: &std::path::Path, waits: &'static [u32], delay: Duration) -> App {
     let factory: Factory = Box::new(move |_| {
         let mut fake = FakeAccount::demo();
         fake.search_script.extend(
@@ -26,7 +31,7 @@ fn app(dir: &std::path::Path, waits: &'static [u32]) -> App {
         session.submit_code("12345").expect("logged in");
         Ok(Box::new(session))
     });
-    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+    App::with_factory(AppPaths::under(dir), factory, true, delay)
 }
 
 /// Paged, so the wait comes from the search page and not from an earlier call.
@@ -246,6 +251,40 @@ fn a_started_run_is_saved_until_it_ends() {
     assert_eq!(saved.request, request(None));
     app.wait_idle();
     assert!(!app.pending_file().exists());
+}
+
+#[test]
+fn a_run_paused_by_the_user_is_offered_for_resume_after_a_restart() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = slow_app(dir.path(), &[], Duration::from_millis(50));
+    first.transfer_start(&request(None)).expect("start");
+    first.transfer_pause().expect("pause");
+    first.wait_idle();
+    assert_eq!(status(&first).state, TransferState::Paused);
+
+    let second = app(dir.path(), &[]);
+    assert_eq!(status(&second).state, TransferState::Paused);
+    second.transfer_resume().expect("resume is offered");
+    second.wait_idle();
+    let end = status(&second);
+    assert_eq!(end.state, TransferState::Finished, "{:?}", end.message);
+    assert!(!second.pending_file().exists());
+}
+
+#[test]
+fn a_state_file_of_a_newer_release_is_reported_and_left_untouched() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[]);
+    let file = AppPaths::under(dir.path()).state_file("demo-1-5");
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    let newer = format!(r#"{{"version":{}}}"#, tgferry_core::resume::FORMAT + 1);
+    std::fs::write(&file, &newer).expect("write");
+
+    app.transfer_start(&request(None)).expect("start");
+    app.wait_idle();
+    let said = status(&app).message.expect("said on screen");
+    assert!(said.contains("newer release"), "{said}");
+    assert_eq!(std::fs::read_to_string(&file).expect("kept"), newer);
 }
 
 #[test]
