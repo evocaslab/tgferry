@@ -1793,7 +1793,7 @@ impl App {
                 .paths
                 .state_file(&self.state_name(request.from, request.to)),
         );
-        let ctx = RunContext {
+        let mut ctx = RunContext {
             skipped: Skipped::default(),
             bytes_total: 0,
             started: Instant::now(),
@@ -1829,6 +1829,13 @@ impl App {
                 }
                 chunk::Event::Reading { page } => self.set_reading_page(Some(u32_of(page))),
                 chunk::Event::Read { .. } => self.set_reading_page(None),
+                chunk::Event::LeftOut(out) => {
+                    ctx.skipped = Skipped {
+                        repeated: u32_of(out.duplicates),
+                        expired: u32_of(out.expired),
+                        present: u32_of(out.present),
+                    };
+                }
                 chunk::Event::Destination => {}
             },
         )
