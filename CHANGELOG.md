@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.47] - 2026-12-18
+
+### Changed
+
+- chore(deps): 7 day release cooldown for pnpm and Cargo (343f9d1)
+
 ## [0.2.46] - 2026-12-18
 
 ### Changed
