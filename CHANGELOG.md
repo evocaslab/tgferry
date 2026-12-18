@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.44] - 2026-12-18
+
 ### Fixed
 
 - A page-by-page transfer in the app now shows how many messages it left out as repeated, expired or already in the
