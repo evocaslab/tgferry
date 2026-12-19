@@ -1,6 +1,8 @@
 //! The one Telegram session of the app: login plus the account calls behind one trait object, so the app code is the
 //! same for the fake demo account, a scripted fake in tests and the real `MTProto` client (feature `mtproto`).
 
+use std::ops::ControlFlow;
+
 use tgferry_core::chunk::{MessagePage, Query};
 use tgferry_core::config;
 use tgferry_core::fake::{DemoLogin, FakeAccount};
@@ -89,6 +91,22 @@ impl Account for DemoSession {
 
     fn search_chats(&mut self, query: &str, limit: usize) -> CallResult<Vec<ChatInfo>> {
         self.fake().search_chats(query, limit)
+    }
+
+    fn chats_watched(
+        &mut self,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<ChatInfo>> {
+        self.fake().chats_watched(watch)
+    }
+
+    fn recent_messages_watched(
+        &mut self,
+        chat: ChatId,
+        limit: usize,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<Message>> {
+        self.fake().recent_messages_watched(chat, limit, watch)
     }
 
     fn messages(&mut self, chat: ChatId) -> CallResult<Vec<Message>> {

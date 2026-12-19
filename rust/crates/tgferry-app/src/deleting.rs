@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tgferry_core::backoff::{Policy, RetryNotice, Sleeper};
+use tgferry_core::backoff::{Policy, RetryNotice, RetryReason, Sleeper};
 use tgferry_core::cleanup;
 use tgferry_core::model::MessageId;
 use tgferry_core::overview;
@@ -29,6 +29,7 @@ pub(super) const fn none() -> DeleteStatus {
         reading: None,
         total: 0,
         deleted: 0,
+        resume_at_ms: None,
     }
 }
 
@@ -38,15 +39,29 @@ struct Stoppable<'a> {
     stop: &'a AtomicBool,
 }
 
+impl Stoppable<'_> {
+    /// Show (or clear) when a flood wait ends, next to the count read so far.
+    fn waits_until(&self, resume_at_ms: Option<i64>) {
+        if let Ok(mut status) = self.app.inner.deletion.lock() {
+            status.resume_at_ms = resume_at_ms;
+        }
+    }
+}
+
 impl Sleeper for Stoppable<'_> {
     fn sleep(&mut self, duration: Duration) {
         let started = Instant::now();
         while started.elapsed() < duration && !self.cancelled() {
             std::thread::sleep(TICK.min(duration.saturating_sub(started.elapsed())));
         }
+        self.waits_until(None);
     }
 
     fn retrying(&mut self, notice: &RetryNotice) {
+        if matches!(notice.reason, RetryReason::FloodWait { .. }) {
+            let wait = i64::try_from(notice.wait.as_millis()).unwrap_or(i64::MAX);
+            self.waits_until(Some(activity::now_ms().saturating_add(wait)));
+        }
         if let Ok(mut log) = self.app.inner.activity.lock() {
             log.single(activity::retry_note(notice), activity::now_ms());
         }

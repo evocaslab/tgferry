@@ -25,6 +25,7 @@
 //! back with `member: false`: shown, marked, and refused as a source or a destination.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use crate::chat_ref::{self, ChatRef};
@@ -162,11 +163,12 @@ impl ChatSearch {
         &mut self,
         account: &mut dyn Account,
         now: Instant,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
     ) -> CallResult<Vec<ChatInfo>> {
         if let Some(kept) = self.all.as_ref().filter(|k| k.fresh_for(now, ALL_TTL)) {
             return Ok(kept.chats.clone());
         }
-        let mut chats = account.chats()?;
+        let mut chats = account.chats_watched(watch)?;
         self.remember(&mut chats, false);
         self.all = Some(Kept {
             at: now,
@@ -178,7 +180,8 @@ impl ChatSearch {
     /// The dialogs a query is matched against here: every dialog when listed, else the recent page.
     fn dialogs(&mut self, account: &mut dyn Account, now: Instant) -> CallResult<Vec<ChatInfo>> {
         if self.has_all(now) {
-            self.all_dialogs(account, now)
+            // Kept and fresh: nothing is listed, so there is nothing to watch.
+            self.all_dialogs(account, now, &mut |_| ControlFlow::Continue(()))
         } else {
             self.recent(account, now)
         }
@@ -218,7 +221,22 @@ impl ChatSearch {
         query: &str,
         now: Instant,
     ) -> CallResult<Found> {
-        let mut found = self.find_cached(account, query, now)?;
+        self.find_watched(account, query, now, &mut |_| ControlFlow::Continue(()))
+    }
+
+    /// [`Self::find`], telling `watch` how many chats are listed so far when the query needs every chat (an id not
+    /// seen yet); [`ControlFlow::Break`] ends that listing.
+    ///
+    /// # Errors
+    /// As [`Self::find`], and [`crate::traits::TransferError::Cancelled`] when `watch` breaks.
+    pub fn find_watched(
+        &mut self,
+        account: &mut dyn Account,
+        query: &str,
+        now: Instant,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Found> {
+        let mut found = self.find_cached(account, query, now, watch)?;
         found.every_dialog = self.has_all(now);
         Ok(self.as_seen(found))
     }
@@ -235,7 +253,21 @@ impl ChatSearch {
         query: &str,
         now: Instant,
     ) -> CallResult<Found> {
-        self.all_dialogs(account, now)?;
+        self.find_all_watched(account, query, now, &mut |_| ControlFlow::Continue(()))
+    }
+
+    /// [`Self::find_all`], telling `watch` how many chats are listed so far; [`ControlFlow::Break`] ends the listing.
+    ///
+    /// # Errors
+    /// As [`Self::find_all`], and [`crate::traits::TransferError::Cancelled`] when `watch` breaks.
+    pub fn find_all_watched(
+        &mut self,
+        account: &mut dyn Account,
+        query: &str,
+        now: Instant,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Found> {
+        self.all_dialogs(account, now, watch)?;
         self.find(account, query, now)
     }
 
@@ -244,6 +276,7 @@ impl ChatSearch {
         account: &mut dyn Account,
         query: &str,
         now: Instant,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
     ) -> CallResult<Found> {
         let key = normalized(query);
         if key.is_empty() {
@@ -256,7 +289,7 @@ impl ChatSearch {
             });
         }
         if let Some(reference) = chat_ref::parse(&key) {
-            return self.find_reference(account, key, &reference, now);
+            return self.find_reference(account, key, &reference, now, watch);
         }
         let dialogs = self.dialogs(account, now)?;
         let local: Vec<ChatInfo> = chat_ref::search(&dialogs, &key)
@@ -290,9 +323,10 @@ impl ChatSearch {
         key: String,
         reference: &ChatRef,
         now: Instant,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
     ) -> CallResult<Found> {
         if let ChatRef::Id(id) = reference {
-            return self.find_id(account, &key, *id, now);
+            return self.find_id(account, &key, *id, now, watch);
         }
         let seen: Vec<ChatInfo> = self.seen.values().cloned().collect();
         // A username the global search showed as a stranger is asked again: a person named is one to write to.
@@ -328,11 +362,12 @@ impl ChatSearch {
         key: &str,
         id: ChatId,
         now: Instant,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
     ) -> CallResult<Found> {
         let exact = if let Some(chat) = self.seen.get(&id) {
             vec![chat.clone()]
         } else {
-            let all = self.all_dialogs(account, now)?;
+            let all = self.all_dialogs(account, now, watch)?;
             all.into_iter().filter(|c| c.id == id).collect()
         };
         let dialogs = self.dialogs(account, now)?;

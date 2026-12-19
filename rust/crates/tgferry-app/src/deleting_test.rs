@@ -32,6 +32,46 @@ fn long_chat(dir: &std::path::Path) -> App {
 }
 
 #[test]
+fn a_flood_wait_of_the_delete_check_shows_its_end_and_can_be_stopped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // The paged run reads by search, so the scripted history failure is left for the check.
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        fake.history_script
+            .push_back(tgferry_core::traits::TransferError::FloodWait { seconds: 50 });
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    app.transfer_start(&TransferRequest {
+        from: 1,
+        to: 5,
+        kinds: vec![ContentType::Photo],
+        copy_without_label: false,
+        range: RangeRequest::default(),
+        page_size: Some(20),
+        search: None,
+        restart: None,
+        auto_continue: None,
+    })
+    .expect("start");
+    app.wait_idle();
+
+    let checking = app.clone();
+    let check = std::thread::spawn(move || checking.delete_preview());
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.delete_status().expect("status").resume_at_ms.is_none() {
+        assert!(Instant::now() < end, "no countdown");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.delete_cancel().expect("stop");
+    check.join().expect("thread").expect_err("stopped");
+    assert_eq!(app.delete_status().expect("status"), none());
+}
+
+#[test]
 fn the_delete_check_shows_a_growing_count_and_can_be_stopped() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = long_chat(dir.path());

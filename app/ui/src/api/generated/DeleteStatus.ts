@@ -15,4 +15,8 @@ total: number,
 /**
  * Messages deleted so far.
  */
-deleted: number, };
+deleted: number,
+/**
+ * While the check sits out a flood wait of Telegram: when it ends (Unix ms).
+ */
+resume_at_ms: number | null, };

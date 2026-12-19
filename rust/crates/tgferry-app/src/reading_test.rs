@@ -206,6 +206,69 @@ fn waits_then_answers<T: Send + 'static>(
     answer
 }
 
+/// A logged-in demo account whose chats and whose destination (chat 5) are counted slowly.
+fn slow_counts(dir: &std::path::Path) -> App {
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        let one = fake.messages[&1].last().expect("a message").clone();
+        let destination = fake.messages.entry(5).or_default();
+        for step in 1..=300 {
+            let mut more = one.clone();
+            more.chat = 5;
+            more.id = step;
+            more.unique_id = format!("there-{step}");
+            destination.push(more);
+        }
+        fake.count_delay = Duration::from_millis(20);
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+#[test]
+fn the_destination_read_of_a_preview_is_counted_and_can_be_stopped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = slow_counts(dir.path());
+    let asked = app.clone();
+    let preview = std::thread::spawn(move || {
+        asked.preview(&PreviewRequest {
+            to: Some(5),
+            ..request()
+        })
+    });
+    until(|| {
+        app.preview_wait()
+            .expect("wait")
+            .destination
+            .filter(|n| *n > 3)
+    });
+    app.preview_cancel().expect("stop");
+    let stopped = preview.join().expect("thread").expect_err("stopped");
+    assert_eq!(stopped.code, ErrorCode::ReadStopped);
+    assert_eq!(app.preview_wait().expect("wait").destination, None);
+}
+
+#[test]
+fn listing_every_chat_is_counted_and_can_be_stopped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = slow_counts(dir.path());
+    // Slower per chat than the poll, with only a handful of chats.
+    let every = ChatQuery {
+        query: "arch".to_owned(),
+        all: Some(true),
+    };
+    let asked = app.clone();
+    let search = std::thread::spawn(move || asked.chat_search(&every));
+    until(|| app.preview_wait().expect("wait").listed);
+    app.preview_cancel().expect("stop");
+    let stopped = search.join().expect("thread").expect_err("stopped");
+    assert_eq!(stopped.code, ErrorCode::ReadStopped);
+    assert_eq!(app.preview_wait().expect("wait").listed, None);
+}
+
 #[test]
 fn a_wait_during_the_list_is_counted_down_and_the_list_answers_after_it() {
     let dir = tempfile::tempdir().expect("tempdir");

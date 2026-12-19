@@ -63,7 +63,7 @@ mod queued;
 mod reading;
 #[path = "waiting.rs"]
 mod waiting;
-use reading::{Latest, PreviewWaits, ReadSleeper, read_policy};
+use reading::{Counted, Latest, PreviewWaits, ReadSleeper, read_policy};
 use waiting::{ActivitySleeper, flood_end, policy_of};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
@@ -201,6 +201,7 @@ fn idle() -> TransferStatus {
         resume_at_ms: None,
         reading: None,
         reading_page: None,
+        reading_destination: None,
         message: None,
         kinds: Vec::new(),
         chunk: None,
@@ -329,6 +330,7 @@ fn from_progress(
         resume_at_ms: None,
         reading: None,
         reading_page: None,
+        reading_destination: None,
         message: None,
         kinds: kind_progress(p),
         chunk: (p.chunk > 0).then(|| u32_of(p.chunk)),
@@ -1026,12 +1028,15 @@ impl App {
         let found = self.with_account(|a| {
             let mut search = lock(&self.inner.search)?;
             let now = Instant::now();
-            if all {
-                search.find_all(a, &input.query, now)
-            } else {
-                search.find(a, &input.query, now)
-            }
-            .map_err(|e| telegram(&e))
+            // A listing of every chat (asked for, or needed for an id) is counted on screen and can be stopped: an
+            // account may hold thousands of chats.
+            self.counted(Counted::Chats, |watch| {
+                if all {
+                    search.find_all_watched(a, &input.query, now, watch)
+                } else {
+                    search.find_watched(a, &input.query, now, watch)
+                }
+            })
         })?;
         Ok(ChatSearchResult {
             chats: found.chats.iter().map(|c| row(c, demo)).collect(),
@@ -1149,7 +1154,9 @@ impl App {
         match to {
             Some(to) => {
                 let to = find(a, &self.inner.search, to, Role::Destination)?;
-                present::read(a, to.id).map_err(|e| telegram(&e))
+                self.counted(Counted::Destination, |watch| {
+                    present::read_watched(a, to.id, watch)
+                })
             }
             None => Ok(Present::default()),
         }
@@ -1556,6 +1563,14 @@ impl App {
     fn set_reading_page(&self, page: Option<u32>) {
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.status.reading_page = page;
+            slot.status.reading_destination = None;
+        }
+    }
+
+    /// The destination's newest messages are being read by a page-by-page run: `read` of them so far.
+    fn set_reading_destination(&self, read: usize) {
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.status.reading_destination = Some(u32_of(read));
         }
     }
 
@@ -1836,7 +1851,10 @@ impl App {
                         present: u32_of(out.present),
                     };
                 }
-                chunk::Event::Destination | chunk::Event::DestinationRead { .. } => {}
+                chunk::Event::Destination => self.set_reading_destination(0),
+                chunk::Event::DestinationRead { messages } => {
+                    self.set_reading_destination(messages);
+                }
             },
         )
         .map_err(|e| e.to_string())?;
