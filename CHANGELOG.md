@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.48] - 2026-12-19
+
 ### Changed
 
 - The app counts the chats it lists for a search and the destination messages it reads for a preview or a run, and each
