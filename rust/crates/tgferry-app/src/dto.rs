@@ -52,6 +52,8 @@ pub enum ErrorCode {
     ConfirmMismatch,
     /// The user stopped the step before it changed anything.
     Stopped,
+    /// The user stopped a read (listing every chat, the destination's newest messages).
+    ReadStopped,
     /// The real Telegram client is not built in yet (only the demo works).
     NotImplemented,
     /// Telegram refused the call (wrong code or password, banned, flood wait); `message` has the detail.
@@ -322,6 +324,9 @@ pub struct DeleteStatus {
     pub total: u32,
     /// Messages deleted so far.
     pub deleted: u32,
+    /// While the check sits out a flood wait of Telegram: when it ends (Unix ms).
+    #[ts(type = "number | null")]
+    pub resume_at_ms: Option<i64>,
 }
 
 /// Confirm the deletion: the count that was shown must still be the count.
@@ -415,12 +420,16 @@ pub struct CountStatus {
     pub resume_at_ms: Option<i64>,
 }
 
-/// Whether a preview sits out a flood wait of Telegram.
+/// How a read outside a transfer (a search, a preview, the list) is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PreviewWait {
-    /// When the wait ends (Unix ms); none when no preview waits.
+    /// When the flood wait ends (Unix ms); none when no preview waits.
     #[ts(type = "number | null")]
     pub resume_at_ms: Option<i64>,
+    /// While every chat of the account is listed: chats listed so far.
+    pub listed: Option<u32>,
+    /// While the destination's newest messages are read: messages read so far.
+    pub destination: Option<u32>,
 }
 
 /// Ask for the quick look at one chat.
@@ -713,6 +722,8 @@ pub struct TransferStatus {
     pub reading: Option<u32>,
     /// The page of the source a page-by-page run is reading right now, from 1; nothing of it is sent before it is read.
     pub reading_page: Option<u32>,
+    /// While the destination's newest messages are read for files it already holds: messages read so far.
+    pub reading_destination: Option<u32>,
     /// English detail of a failure.
     pub message: Option<String>,
     /// Messages done and planned per content type (empty before anything is planned).

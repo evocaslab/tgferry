@@ -118,6 +118,29 @@ fn a_retry_after_a_temporary_failure_is_said() {
 }
 
 #[test]
+fn ctrl_c_cuts_a_temporary_wait_short_too() {
+    let stop = Control::new();
+    let mut steps = 0;
+    let mut said = Vec::new();
+    let mut calls = 0;
+    let result = {
+        let mut pause = |_: Duration| {
+            steps += 1;
+            stop.request_stop();
+        };
+        let screen = Screen::new(&mut said, false, &Instant::now);
+        let mut countdown =
+            Countdown::new(&screen, WaitLog::default(), &mut pause).with_stop(&stop);
+        tgferry_core::backoff::retry(&continuing(), &mut countdown, || {
+            calls += 1;
+            Err::<(), _>(tgferry_core::traits::TransferError::Transient("net".into()))
+        })
+    };
+    assert_eq!(result, Err(tgferry_core::traits::TransferError::Cancelled));
+    assert_eq!((calls, steps), (1, 1));
+}
+
+#[test]
 fn ctrl_c_cuts_a_flood_wait_short_and_the_call_is_not_repeated() {
     let stop = Control::new();
     let mut slept = Duration::ZERO;

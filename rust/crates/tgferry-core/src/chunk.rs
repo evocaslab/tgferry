@@ -457,6 +457,7 @@ pub fn run_watched(
             Err(TransferError::FloodWait { seconds }) => {
                 return Ok((Outcome::FloodWait { seconds }, total, stats));
             }
+            Err(TransferError::Cancelled) => return Ok((Outcome::Interrupted, total, stats)),
             Err(other) => return Err(other.into()),
         };
         stats.pages += 1;
@@ -587,7 +588,10 @@ pub fn survey_watched(
         watch(Event::Reading {
             page: out.stats.pages + 1,
         });
-        let chunk = read_chunk(job, account, sleeper, after, size)?;
+        let chunk = match read_chunk(job, account, sleeper, after, size) {
+            Err(TransferError::Cancelled) => return Err(ChunkError::Stopped),
+            chunk => chunk?,
+        };
         out.stats.pages += 1;
         out.stats.max_resident = out.stats.max_resident.max(chunk.messages.len());
         watch(Event::Read {

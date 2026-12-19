@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backoff::{self, Policy, Sleeper};
 use crate::model::{ChatId, ContentKind, Message, MessageId};
-use crate::traits::{Account, CallResult};
+use crate::traits::{Account, CallResult, TransferError};
 
 /// How many of the newest messages the overview shows.
 pub const PEEK_LIMIT: usize = 5;
@@ -205,7 +205,12 @@ pub fn read_all(
         if sleeper.cancelled() || !step(newest_first.len()) {
             return Ok(None);
         }
-        let page = backoff::retry(policy, sleeper, || account.history_page(chat, before, PAGE))?;
+        let page =
+            match backoff::retry(policy, sleeper, || account.history_page(chat, before, PAGE)) {
+                // Stopped during the wait before a retry.
+                Err(TransferError::Cancelled) => return Ok(None),
+                page => page?,
+            };
         newest_first.extend(page.messages);
         match page.next {
             None => break,

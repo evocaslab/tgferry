@@ -2,6 +2,7 @@
 //! list", "Count all"): counted down on screen, sat out without the session (other calls go on), cancellable, and
 //! then the same call is made again.
 
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -9,7 +10,7 @@ use tgferry_core::backoff::{self, LONGEST_WAIT, Policy, RetryNotice, Sleeper};
 use tgferry_core::model::ChatId;
 use tgferry_core::traits::TransferError;
 
-use super::{App, lock, telegram};
+use super::{App, lock, telegram, u32_of};
 use crate::activity::{self, Note};
 use crate::dto::{ActivityKind, ActivityPhase, ApiError, ConnectionState, ErrorCode, PreviewWait};
 
@@ -34,6 +35,10 @@ pub(super) struct PreviewWaits {
     sleeping: u32,
     /// When the longest of those waits ends (Unix ms).
     resume_at_ms: Option<i64>,
+    /// Chats listed so far, while every chat is listed.
+    listed: Option<u32>,
+    /// Destination messages read so far, while its newest ones are read.
+    destination: Option<u32>,
 }
 
 impl PreviewWaits {
@@ -41,6 +46,15 @@ impl PreviewWaits {
     pub(super) fn cancel(&mut self) {
         self.epoch += 1;
         self.resume_at_ms = None;
+        self.listed = None;
+        self.destination = None;
+    }
+
+    fn set(&mut self, what: Counted, count: Option<u32>) {
+        match what {
+            Counted::Chats => self.listed = count,
+            Counted::Destination => self.destination = count,
+        }
     }
 
     fn publish(&mut self, resume_at_ms: Option<i64>) {
@@ -54,6 +68,15 @@ impl PreviewWaits {
             }
         }
     }
+}
+
+/// What a read outside a transfer counts while it runs.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Counted {
+    /// Chats, while every chat is listed.
+    Chats,
+    /// Messages of the destination.
+    Destination,
 }
 
 /// The reads of one kind of which only the newest counts.
@@ -258,14 +281,43 @@ impl App {
         end
     }
 
-    /// Whether a preview sits out a wait now, and when it ends; polled while a preview is out.
-    pub fn preview_wait(&self) -> Result<PreviewWait, ApiError> {
-        Ok(PreviewWait {
-            resume_at_ms: lock(&self.inner.preview_waits)?.resume_at_ms,
+    /// Run `read`, which reports how far it is; [`App::preview_wait`] shows the count and [`App::preview_cancel`]
+    /// ends it. A read that gave up this way is "stopped", not a failure of Telegram.
+    pub(super) fn counted<T>(
+        &self,
+        what: Counted,
+        read: impl FnOnce(&mut dyn FnMut(usize) -> ControlFlow<()>) -> Result<T, TransferError>,
+    ) -> Result<T, ApiError> {
+        let epoch = lock(&self.inner.preview_waits)?.epoch;
+        let mut watch = |count: usize| match self.inner.preview_waits.lock() {
+            Ok(mut waits) if waits.epoch == epoch => {
+                waits.set(what, Some(u32_of(count)));
+                ControlFlow::Continue(())
+            }
+            _ => ControlFlow::Break(()),
+        };
+        let result = read(&mut watch);
+        lock(&self.inner.preview_waits)?.set(what, None);
+        result.map_err(|e| match e {
+            TransferError::Cancelled => {
+                ApiError::new(ErrorCode::ReadStopped, "stopped by the user")
+            }
+            e => telegram(&e),
         })
     }
 
-    /// Give up the waiting previews; each answers with the flood wait it was sitting out.
+    /// Whether a preview sits out a wait now, when it ends and how far its counted reads are; polled while a
+    /// preview is out.
+    pub fn preview_wait(&self) -> Result<PreviewWait, ApiError> {
+        let waits = lock(&self.inner.preview_waits)?;
+        Ok(PreviewWait {
+            resume_at_ms: waits.resume_at_ms,
+            listed: waits.listed,
+            destination: waits.destination,
+        })
+    }
+
+    /// Give up the waiting and the counted previews; a waiting one answers with the flood wait it was sitting out.
     pub fn preview_cancel(&self) -> Result<PreviewWait, ApiError> {
         lock(&self.inner.preview_waits)?.cancel();
         self.preview_wait()

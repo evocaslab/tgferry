@@ -47,8 +47,8 @@ pub trait Sleeper {
         let _ = seconds;
     }
 
-    /// The user stopped the run while it was waiting: [`retry`] gives up a flood wait instead of calling again, so a
-    /// wait that was cut short never turns into an early request. Never by default.
+    /// The user stopped the run while it was waiting: [`retry`] gives up instead of calling again, so a wait that was
+    /// cut short never turns into an early request. Never by default.
     fn cancelled(&self) -> bool {
         false
     }
@@ -156,10 +156,13 @@ pub fn retry<T>(
             wait,
         });
         sleeper.sleep(wait);
-        if let RetryReason::FloodWait { seconds } = reason
-            && sleeper.cancelled()
-        {
-            return Err(TransferError::FloodWait { seconds });
+        // Stopped during the wait: no further call. A flood wait is still ahead; after a temporary failure the run
+        // just ends as stopped.
+        if sleeper.cancelled() {
+            return Err(match reason {
+                RetryReason::FloodWait { seconds } => TransferError::FloodWait { seconds },
+                RetryReason::Temporary => TransferError::Cancelled,
+            });
         }
     }
 }
@@ -276,6 +279,24 @@ mod tests {
         let r = retry(&policy, &mut s, failing(errs));
         assert_eq!(r, Err(TransferError::Transient("net".into())));
         assert_eq!(s.waits.len(), 2);
+    }
+
+    #[test]
+    fn a_stop_during_a_temporary_wait_ends_without_another_call() {
+        struct Stopped;
+        impl Sleeper for Stopped {
+            fn sleep(&mut self, _: Duration) {}
+            fn cancelled(&self) -> bool {
+                true
+            }
+        }
+        let mut calls = 0;
+        let r = retry(&Policy::default(), &mut Stopped, || {
+            calls += 1;
+            Err::<(), _>(TransferError::Transient("net".into()))
+        });
+        assert_eq!(r, Err(TransferError::Cancelled));
+        assert_eq!(calls, 1);
     }
 
     #[test]

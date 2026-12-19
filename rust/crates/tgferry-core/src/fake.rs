@@ -175,6 +175,9 @@ pub struct FakeAccount {
     pub reads: Arc<AtomicUsize>,
     /// How long each [`Account::history_page`] takes (a slow chat for tests of a walk that runs a while).
     pub page_delay: Duration,
+    /// How long each item of a counted read ([`Account::chats_watched`], [`Account::recent_messages_watched`]) takes,
+    /// so a test sees the count grow and can stop it.
+    pub count_delay: Duration,
 }
 
 /// How many times each listing call reached the fake account.
@@ -379,7 +382,7 @@ impl Account for FakeAccount {
         watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
     ) -> CallResult<Vec<ChatInfo>> {
         let chats = self.chats()?;
-        tell_counts(chats.len(), watch)?;
+        tell_counts(chats.len(), self.count_delay, watch)?;
         Ok(chats)
     }
 
@@ -390,7 +393,7 @@ impl Account for FakeAccount {
         watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
     ) -> CallResult<Vec<Message>> {
         let read = self.recent_messages(chat, limit)?;
-        tell_counts(read.len(), watch)?;
+        tell_counts(read.len(), self.count_delay, watch)?;
         Ok(read)
     }
 
@@ -625,8 +628,15 @@ fn tell_halves(
 }
 
 /// A listing's count as a fake tells it: one by one.
-fn tell_counts(count: usize, watch: &mut dyn FnMut(usize) -> ControlFlow<()>) -> CallResult<()> {
+fn tell_counts(
+    count: usize,
+    delay: Duration,
+    watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+) -> CallResult<()> {
     for read in 1..=count {
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
         if watch(read).is_break() {
             return Err(TransferError::Cancelled);
         }

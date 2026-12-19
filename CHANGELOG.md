@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The app counts the chats it lists for a search and the destination messages it reads for a preview or a run, and each
+  of these reads can be stopped.
+- A flood wait while checking what may be deleted shows the time left.
+- Pause, Cancel and Ctrl+C now also cut short the wait before a retry after a temporary failure.
+
 ## [0.2.47] - 2026-12-18
 
 ### Changed

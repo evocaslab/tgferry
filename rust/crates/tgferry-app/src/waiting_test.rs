@@ -91,6 +91,51 @@ fn a_wait_is_counted_down_and_the_transfer_goes_on_by_itself() {
     assert!(!app.pending_file().exists());
 }
 
+/// Both kinds of run count the destination while it is read, and a cancel ends that read with nothing sent.
+#[test]
+fn the_destination_read_of_a_run_is_counted_and_can_be_cancelled() {
+    for page_size in [None, Some(20)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let factory: Factory = Box::new(move |_| {
+            let mut fake = FakeAccount::demo();
+            let one = fake.messages[&1].last().expect("a message").clone();
+            let destination = fake.messages.entry(5).or_default();
+            for step in 1..=300 {
+                let mut more = one.clone();
+                more.chat = 5;
+                more.id = step;
+                more.unique_id = format!("there-{step}");
+                destination.push(more);
+            }
+            fake.count_delay = Duration::from_millis(20);
+            let mut session = DemoSession::with_account(fake);
+            session.request_code("+380501234567").expect("code asked");
+            session.submit_code("12345").expect("logged in");
+            Ok(Box::new(session))
+        });
+        let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+        app.transfer_start(&TransferRequest {
+            page_size,
+            ..request(None)
+        })
+        .expect("start");
+        let started = Instant::now();
+        while status(&app).reading_destination.is_none_or(|n| n < 3) {
+            assert!(started.elapsed() < Duration::from_secs(20), "no count");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.transfer_cancel().expect("cancel");
+        app.wait_idle();
+        let end = status(&app);
+        assert_eq!(end.state, TransferState::Idle);
+        assert_eq!(end.forwarded + end.reuploaded, 0);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the whole read was sat out"
+        );
+    }
+}
+
 #[test]
 fn a_paged_run_names_the_page_it_is_reading() {
     let dir = tempfile::tempdir().expect("tempdir");

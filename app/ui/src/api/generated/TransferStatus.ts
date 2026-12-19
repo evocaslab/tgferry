@@ -88,6 +88,10 @@ reading: number | null,
  */
 reading_page: number | null,
 /**
+ * While the destination's newest messages are read for files it already holds: messages read so far.
+ */
+reading_destination: number | null,
+/**
  * English detail of a failure.
  */
 message: string | null,

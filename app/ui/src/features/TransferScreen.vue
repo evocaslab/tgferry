@@ -423,6 +423,9 @@ watch(deleting, (busy) => {
   }, 500);
 });
 onBeforeUnmount(() => clearInterval(deleteTimer));
+const deleteWait = computed(() =>
+  countdown("transfer.countdown", deleteStep.value?.resume_at_ms ?? null, now.value),
+);
 const deleteText = computed(() => {
   const s = deleteStep.value;
   if (!s) return null;
@@ -771,6 +774,9 @@ onBeforeUnmount(() => {
       <p v-if="running && status.reading_page !== null" class="muted">
         {{ t("transfer.reading_page", status.reading_page) }}
       </p>
+      <p v-if="running && status.reading_destination !== null" class="muted">
+        {{ t("transfer.reading_destination", status.reading_destination) }}
+      </p>
       <p v-if="status.chunk !== null" class="muted">
         {{
           status.chunks === null
@@ -835,6 +841,7 @@ onBeforeUnmount(() => {
       <template v-if="deleting">
         <button type="button" @click="stopDelete">{{ t("transfer.delete.stop") }}</button>
         <p v-if="deleteText" role="status">{{ deleteText }}</p>
+        <p v-if="deleteWait" role="timer">{{ deleteWait }}</p>
       </template>
       <template v-if="deleteInfo">
         <p v-if="deleteInfo.count === 0" class="muted">{{ t("transfer.delete.none") }}</p>

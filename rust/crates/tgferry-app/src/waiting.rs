@@ -12,7 +12,7 @@ use tgferry_core::backoff::{self, LONGEST_WAIT, Policy, RetryNotice, RetryReason
 use tgferry_core::model::{ChatId, ContentFilter, Message};
 use tgferry_core::overview;
 use tgferry_core::present::{self, Present};
-use tgferry_core::traits::{Account, CallResult};
+use tgferry_core::traits::{Account, CallResult, TransferError};
 
 use super::{App, idle, lock, u32_of};
 use crate::activity::{self, Note};
@@ -79,10 +79,26 @@ impl App {
         let Some(mut messages) = read else {
             return Ok(None);
         };
+        let read = u32_of(messages.len());
         messages.retain(|m| kinds.allows(m.kind));
         // What an interrupted earlier run (or the user) already put in the destination is not sent again.
-        let present = backoff::retry(policy, &mut sleeper, || present::read(account, to))?;
-        Ok(Some((messages, present)))
+        let mut watch = |seen: usize| {
+            self.set_status(TransferStatus {
+                state: TransferState::Running,
+                reading: Some(read),
+                reading_destination: Some(u32_of(seen)),
+                ..idle()
+            });
+            self.inner.control.flow()
+        };
+        let present = backoff::retry(policy, &mut sleeper, || {
+            present::read_watched(account, to, &mut watch)
+        });
+        match present {
+            // Stopped while the destination was read, or during the wait before a retry.
+            Err(TransferError::Cancelled) => Ok(None),
+            present => Ok(Some((messages, present?))),
+        }
     }
 }
 
@@ -119,18 +135,18 @@ impl<'a> ActivitySleeper<'a> {
 
 impl Sleeper for ActivitySleeper<'_> {
     fn sleep(&mut self, duration: Duration) {
-        if !std::mem::take(&mut self.flood) {
-            std::thread::sleep(duration);
-            return;
-        }
+        let flood = std::mem::take(&mut self.flood);
         let started = Instant::now();
+        // Short steps, so a pause or a cancel ends the wait, after a temporary failure too.
         while started.elapsed() < duration {
             if self.app.inner.control.stop_requested() {
                 return;
             }
             std::thread::sleep(TICK.min(duration.saturating_sub(started.elapsed())));
         }
-        self.app.wait_over(self.op, duration);
+        if flood {
+            self.app.wait_over(self.op, duration);
+        }
     }
 
     fn retrying(&mut self, notice: &RetryNotice) {

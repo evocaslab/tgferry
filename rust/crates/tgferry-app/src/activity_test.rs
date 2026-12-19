@@ -154,6 +154,7 @@ fn status(state: TransferState) -> TransferStatus {
         resume_at_ms: None,
         reading: None,
         reading_page: None,
+        reading_destination: None,
         message: Some("state file: disk full".into()),
         kinds: Vec::new(),
         chunk: None,

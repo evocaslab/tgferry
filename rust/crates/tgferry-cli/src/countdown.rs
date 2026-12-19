@@ -84,8 +84,14 @@ impl Sleeper for Countdown<'_, '_> {
     fn sleep(&mut self, duration: Duration) {
         if std::mem::take(&mut self.flood) {
             self.count_down(duration);
-        } else {
-            (self.pause)(duration);
+            return;
+        }
+        // In short steps, so Ctrl+C ends the wait after a temporary failure too.
+        let mut left = duration;
+        while !left.is_zero() && !self.stop.stop_requested() {
+            let step = left.min(Duration::from_secs(1));
+            (self.pause)(step);
+            left = left.saturating_sub(step);
         }
     }
 
