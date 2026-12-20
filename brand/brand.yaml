@@ -1,5 +1,5 @@
 # Brand source of truth for tgferry, an app of EvoCASLab. Prose and rules: ../docs/brand.md. The mark is
-# ../assets/logo.svg (the master of every app icon).
+# logo.svg in this folder (the master of every app icon).
 schema: 1
 
 languages:
@@ -45,4 +45,4 @@ fonts:
     note: A desktop app renders in the platform font.
 
 assets:
-  - {path: ../assets/logo.svg, role: mark, note: "A ferry carrying a message bubble over the water; the app icon master"}
+  - {id: mark, form: mark, path: logo.svg, label: {uk: Знак, en: Mark}, note: {uk: "Пором із повідомленням на хвилях; майстер-файл значка застосунку", en: "A ferry carrying a message bubble over the water; the app icon master"}}
