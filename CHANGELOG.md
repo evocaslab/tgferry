@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.49] - 2026-12-20
+
+### Changed
+
+- brand: asset form brandforge 0.2.0 accepts, the logo master inside brand/ (B-261219-brand-kits-fix-schema, R-2612101811-e383) (5ed5ffa)
+
 ## [0.2.48] - 2026-12-19
 
 ### Changed
