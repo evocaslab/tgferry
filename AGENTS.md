@@ -60,6 +60,8 @@ zone's `needs` goes into `needs` in the same commit.
   `Release X.Y.Z`, tags `vX.Y.Z` and starts the tag run; the job `release` publishes the Linux and Windows archives
   with a `.sha256` each. The smoke is the archive build (`bundle-linux`, `just app-bundle-docker`); there is no
   separate smoke recipe. Rollback: the previous tag's archive.
+  The shared release kit (`rust-cli-release` of `evocaslab/.github`) is not used: the archives are desktop app bundles
+  that `app.yml` builds, not one plain CLI binary.
 - Changelog: every user-visible change adds its entry under `## [Unreleased]` in `CHANGELOG.md` in the same commit
   (`app-release.sh` turns it into the release section; an empty section falls back to the commit subjects). Internal-only
   changes are not listed.
