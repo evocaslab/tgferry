@@ -17,7 +17,7 @@ safe = ['^app/ui/', '^assets/', '^brand/', '^docs/', '^[^/]+\.md$']
 # The UI, its generated types and the files its tests read. The Rust side of the types is the Rust test
 # `bindings_are_current`, which this hook does not run.
 [select.zones.app-ui-check]
-needs = ['^app/ui/', '^assets/i18n/', '^assets/logo\.svg$']
+needs = ['^app/ui/', '^assets/i18n/', '^brand/logo\.svg$']
 safe = ['^rust/', '^assets/', '^brand/', '^docs/', '^[^/]+\.md$']
 
 # The full gate on every push to main (job `gate` of app.yml); the release job needs it.
