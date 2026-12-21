@@ -5,6 +5,20 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.51] - 2026-12-21
+
+### Changed
+
+- Paged run report: keep the end-of-run code under the function line limit (24134c1)
+- A page-by-page run keeps a report that can be saved (6450748)
+
+## [0.2.50] - 2026-12-21
+
+### Changed
+
+- The About tab uses the shared UI kit's About panel (logo, version and build, copy diagnostics) and an info icon;
+  the kit is updated to 0.73.0 (B-261207-tgferry-shared-ui-about).
+
 ## [0.2.49] - 2026-12-20
 
 ### Changed

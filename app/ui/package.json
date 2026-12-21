@@ -2,7 +2,7 @@
   "name": "tgferry-ui",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.2.49",
+  "version": "0.2.51",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,7 @@
     "check": "vue-tsc --noEmit && eslint --max-warnings 0 src tests e2e && vitest run"
   },
   "dependencies": {
-    "@evocaslab/ui": "github:evocaslab/ui#v0.69.3",
+    "@evocaslab/ui": "github:evocaslab/ui#v0.73.0",
     "@tauri-apps/api": "^2.13.0",
     "vue": "^3.5.47"
   },

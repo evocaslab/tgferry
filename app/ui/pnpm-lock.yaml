@@ -14,8 +14,8 @@ importers:
   .:
     dependencies:
       '@evocaslab/ui':
-        specifier: github:evocaslab/ui#v0.69.3
-        version: https://codeload.github.com/evocaslab/ui/tar.gz/5002bfa76bea3af6aa77c286ff2a9333393b1c17(vue@3.5.47(typescript@6.0.3))
+        specifier: github:evocaslab/ui#v0.73.0
+        version: https://codeload.github.com/evocaslab/ui/tar.gz/b3be77baabf04a58f26c66516b84f3586cf453ba(vue@3.5.47(typescript@6.0.3))
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -127,9 +127,9 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@evocaslab/ui@https://codeload.github.com/evocaslab/ui/tar.gz/5002bfa76bea3af6aa77c286ff2a9333393b1c17':
-    resolution: {gitHosted: true, integrity: sha512-DqltW8CQ52Vb08KaQBKzWgZm4TVTAOlbjPh/dBOnop9W5FjIkClpduNInCTJ5Z2xG0v1NqVrEzp/Yg/CiHriTA==, tarball: https://codeload.github.com/evocaslab/ui/tar.gz/5002bfa76bea3af6aa77c286ff2a9333393b1c17}
-    version: 0.69.3
+  '@evocaslab/ui@https://codeload.github.com/evocaslab/ui/tar.gz/b3be77baabf04a58f26c66516b84f3586cf453ba':
+    resolution: {gitHosted: true, integrity: sha512-Y+P0NpbGc10TQsdy2Zy/KoirrK1rmL3eWTNKg3anRWhGiEBBXA2rHEPndnlIx0pParMkECo7AzW8srtX21wOwg==, tarball: https://codeload.github.com/evocaslab/ui/tar.gz/b3be77baabf04a58f26c66516b84f3586cf453ba}
+    version: 0.73.0
     peerDependencies:
       '@types/leaflet': ^1.9.0
       leaflet: ^1.9.4
@@ -1337,7 +1337,7 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@evocaslab/ui@https://codeload.github.com/evocaslab/ui/tar.gz/5002bfa76bea3af6aa77c286ff2a9333393b1c17(vue@3.5.47(typescript@6.0.3))':
+  '@evocaslab/ui@https://codeload.github.com/evocaslab/ui/tar.gz/b3be77baabf04a58f26c66516b84f3586cf453ba(vue@3.5.47(typescript@6.0.3))':
     dependencies:
       vue: 3.5.47(typescript@6.0.3)
 
