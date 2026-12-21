@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.51] - 2026-12-21
+
+### Changed
+
+- Paged run report: keep the end-of-run code under the function line limit (24134c1)
+- A page-by-page run keeps a report that can be saved (6450748)
+
 ## [0.2.50] - 2026-12-21
 
 ### Changed
