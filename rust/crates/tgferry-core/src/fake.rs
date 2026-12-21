@@ -243,8 +243,19 @@ impl FakeAccount {
             content,
             member: true,
             deleted: false,
+            pinned: false,
         });
         self.messages.insert(id, items);
+    }
+
+    /// Pin chat `id` as Telegram does: marked, and listed after the chats pinned before it, ahead of all others.
+    pub fn pin(&mut self, id: ChatId) {
+        if let Some(at) = self.chats.iter().position(|c| c.id == id) {
+            let mut chat = self.chats.remove(at);
+            chat.pinned = true;
+            let to = self.chats.iter().take_while(|c| c.pinned).count();
+            self.chats.insert(to, chat);
+        }
     }
 
     /// Append an album of `count` photos that share `group` to chat `id` (ids and dates continue the history), the

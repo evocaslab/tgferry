@@ -338,6 +338,79 @@ fn a_flood_wait_while_listing_every_dialog_reaches_the_caller_and_keeps_nothing(
     assert_eq!(ids(&found), [777_001]);
 }
 
+fn pins(found: &Found) -> Vec<(ChatId, bool)> {
+    found.chats.iter().map(|c| (c.id, c.pinned)).collect()
+}
+
+#[test]
+fn an_account_with_pins_lists_them_first_and_marked() {
+    let mut account = FakeAccount::demo();
+    account.pin(5);
+    account.pin(3);
+    let mut search = ChatSearch::new();
+    let found = search
+        .find(&mut account, "", Instant::now())
+        .expect("recent");
+    assert_eq!(
+        pins(&found),
+        [(5, true), (3, true), (1, false), (2, false), (4, false)]
+    );
+}
+
+#[test]
+fn an_account_without_pins_marks_none_and_keeps_telegram_s_order() {
+    let mut account = FakeAccount::demo();
+    let mut search = ChatSearch::new();
+    let found = search
+        .find(&mut account, "", Instant::now())
+        .expect("recent");
+    assert_eq!(
+        pins(&found),
+        [(1, false), (2, false), (3, false), (4, false), (5, false)]
+    );
+}
+
+#[test]
+fn a_pin_outlives_a_server_search_and_a_fresh_check() {
+    let mut account = FakeAccount::demo();
+    account.pin(5);
+    let mut search = ChatSearch::new();
+    let t0 = Instant::now();
+    search.find(&mut account, "", t0).expect("recent");
+    // Neither a search answer nor a lookup says what is pinned.
+    account
+        .chats
+        .iter_mut()
+        .for_each(|chat| chat.pinned = false);
+    search.find(&mut account, "archive", t0).expect("search");
+    search.fresh_chat(&mut account, 5).expect("fresh");
+    let found = search
+        .find(&mut account, "@archive_chat", t0)
+        .expect("named");
+    assert_eq!(pins(&found), [(5, true)]);
+}
+
+#[test]
+fn starred_chats_join_the_recent_list_and_an_unknown_one_needs_every_dialog_once() {
+    let mut account = big_account_with_a_deleted_person();
+    let mut search = ChatSearch::new();
+    let t0 = Instant::now();
+    // 50 is in the recent page but not among the shown ones; 110 is older than the page; 999 is not this account's.
+    let starred = [50, 110, 999];
+    let mut found = search.find(&mut account, "", t0).expect("recent");
+    assert!(search.add_starred(&mut found, &starred));
+    assert_eq!(found.chats.len(), SHOWN + 1);
+    assert_eq!(ids(&found).last(), Some(&50));
+    let mut found = search.find_all(&mut account, "", t0).expect("all");
+    assert!(!search.add_starred(&mut found, &starred));
+    assert_eq!(ids(&found)[SHOWN..], [50, 110]);
+    // Later, the full list gone: the chats are still known, and the missing one is not looked for again.
+    let mut found = search.find(&mut account, "", t0 + ALL_TTL).expect("later");
+    assert!(!search.add_starred(&mut found, &starred));
+    assert_eq!(ids(&found)[SHOWN..], [50, 110]);
+    assert_eq!(account.calls.chats, 1);
+}
+
 #[test]
 fn the_cache_holds_a_bounded_number_of_queries() {
     let mut account = FakeAccount::demo();
