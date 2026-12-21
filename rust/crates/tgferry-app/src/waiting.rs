@@ -192,6 +192,26 @@ impl App {
         }
     }
 
+    /// Count the flood wait `result` ends with, if any, and hand the result on unchanged. For a call that is not
+    /// retried (a login step, the lookup of a start): Telegram's wait reaches the user as an error, and it still
+    /// counts toward the waits of the last hour.
+    pub(super) fn counted_flood<T>(
+        &self,
+        op: Option<u64>,
+        kind: ActivityKind,
+        result: Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        if let Err(ApiError {
+            code: ErrorCode::FloodWait,
+            wait_seconds: Some(seconds),
+            ..
+        }) = &result
+        {
+            self.flood_seen(op, kind, *seconds);
+        }
+        result
+    }
+
     /// The status with the waits of the last hour, as they are now.
     pub(super) fn with_waits(&self, mut status: TransferStatus) -> TransferStatus {
         if let Ok(log) = self.inner.waits.lock() {

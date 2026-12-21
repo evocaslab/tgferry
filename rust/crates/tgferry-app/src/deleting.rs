@@ -14,8 +14,8 @@ use tgferry_core::traits::Account;
 use super::{App, Role, files, filter_of, find, lock, telegram, u32_of};
 use crate::activity;
 use crate::dto::{
-    ApiError, DeleteInfo, DeleteRequest, DeleteResult, DeleteStatus, ErrorCode, TransferRequest,
-    TransferState,
+    ActivityKind, ApiError, DeleteInfo, DeleteRequest, DeleteResult, DeleteStatus, ErrorCode,
+    TransferRequest, TransferState,
 };
 
 /// How often a retry wait looks for "stop".
@@ -116,7 +116,8 @@ impl App {
                 ApiError::new(ErrorCode::NotFinished, "deleting needs a finished transfer")
             })?
         };
-        let chat = find(account, &self.inner.search, request.from, Role::Source)?;
+        let found = find(account, &self.inner.search, request.from, Role::Source);
+        let chat = self.counted_flood(None, ActivityKind::Delete, found)?;
         let policy = Policy {
             max_flood_wait: SHORT,
             ..Policy::default()
