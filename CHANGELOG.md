@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.50] - 2026-12-21
+
 ### Changed
 
 - The About tab uses the shared UI kit's About panel (logo, version and build, copy diagnostics) and an info icon;
