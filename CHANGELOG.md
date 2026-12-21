@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The About tab uses the shared UI kit's About panel (logo, version and build, copy diagnostics) and an info icon;
+  the kit is updated to 0.73.0 (B-261207-tgferry-shared-ui-about).
+
 ## [0.2.49] - 2026-12-20
 
 ### Changed
