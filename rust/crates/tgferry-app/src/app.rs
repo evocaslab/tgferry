@@ -1820,8 +1820,7 @@ impl App {
             state: TransferState::Running,
             ..idle()
         });
-        let started_at = unix_now();
-        let delay = self.inner.item_delay;
+        let (delay, started_at) = (self.inner.item_delay, unix_now());
         let mut failed_seen = 0;
         let mut copy_told = false;
         let (outcome, progress, _stats) = chunk::run_watched(
@@ -1859,7 +1858,7 @@ impl App {
             },
         )
         .map_err(|e| e.to_string())?;
-        let mut status = from_progress(
+        let status = from_progress(
             match outcome {
                 Outcome::Finished => TransferState::Finished,
                 Outcome::Interrupted => TransferState::Paused,
@@ -1869,29 +1868,31 @@ impl App {
             &ctx,
             &mut meter,
         );
+        self.end_paged(status, outcome, &store, job.to, started_at, &ctx.skipped)
+    }
+
+    /// End a page-by-page run: tell a flood wait's seconds and keep its report (it has no whole plan: the state file
+    /// is the record), for "save report". Returns the final status.
+    fn end_paged(
+        &self,
+        mut status: TransferStatus,
+        outcome: Outcome,
+        store: &FileStore,
+        to: ChatId,
+        started_at: i64,
+        skipped: &Skipped,
+    ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        let state = store.load()?;
         if let Outcome::FloodWait { seconds } = outcome {
             status.wait_seconds = Some(seconds);
         }
-        self.keep_paged_report(&store.load()?, job.to, outcome, started_at, &ctx.skipped);
-        Ok(status)
-    }
-
-    /// Keep the report of a page-by-page run that just ended (it has no whole plan: the state file is the record).
-    fn keep_paged_report(
-        &self,
-        state: &resume::State,
-        to: ChatId,
-        outcome: Outcome,
-        started_at: i64,
-        skipped: &Skipped,
-    ) {
         let ended = match outcome {
             Outcome::Finished => "finished",
             Outcome::Interrupted => "stopped",
             Outcome::FloodWait { .. } => "paused",
         };
         let report = Report::from_state(
-            state,
+            &state,
             to,
             ended,
             started_at,
@@ -1906,6 +1907,7 @@ impl App {
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.report = Some(report);
         }
+        Ok(status)
     }
 }
 
