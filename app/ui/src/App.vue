@@ -15,7 +15,7 @@ import { lang, setLang, t } from "./i18n";
 
 const tabs = ["guide", "login", "transfer", "about"] as const;
 type Tab = (typeof tabs)[number];
-const TAB_ICONS: Record<Tab, IconName> = { guide: "book", login: "user", transfer: "swap", about: "folder" };
+const TAB_ICONS: Record<Tab, IconName> = { guide: "book", login: "user", transfer: "swap", about: "info" };
 const tab = ref<Tab>("guide");
 const demo = ref<boolean | null>(null);
 const realClient = ref(false);

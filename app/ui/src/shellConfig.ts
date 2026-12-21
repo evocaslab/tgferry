@@ -12,5 +12,10 @@ watchEffect(() => {
     copy: t("copy.named", "{n}"),
     copied: t("common.copied"),
     copyFailed: t("copy.failed"),
+    // The kit's About panel (`UiAboutPanel`).
+    versionHeading: t("about.version_heading"),
+    versionPage: t("about.version_page"),
+    versionBuild: t("about.version_build", "{n}"),
+    aboutCopy: t("about.copy_diagnostics"),
   };
 });

@@ -602,6 +602,30 @@ fn a_report_is_saved_only_after_a_run_ended_under_a_plain_json_or_csv_name() {
 }
 
 #[test]
+fn a_page_by_page_run_keeps_a_report_that_can_be_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let save = |name: &str| dispatch(&app, "report_save", json!({"file_name": name}));
+    assert_eq!(
+        save("p.json").expect_err("none yet").code,
+        ErrorCode::NoReport
+    );
+    start_paged(&app, &json!({"page_size": 20}));
+    app.wait_idle();
+    let path = save("p.json").expect("saved")["path"]
+        .as_str()
+        .expect("path")
+        .to_owned();
+    let v: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("file")).expect("json");
+    assert_eq!(v["destination"], 5);
+    assert_eq!(v["outcome"], "finished");
+    assert_eq!(v["moved"].as_array().expect("moved").len(), 12);
+    assert_eq!(v["failed"], json!([]));
+}
+
+#[test]
 fn a_transfer_needs_two_different_real_chats_and_a_ticked_type() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = demo_app(dir.path());

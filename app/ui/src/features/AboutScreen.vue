@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { UiAboutPanel } from "@evocaslab/ui/activity";
+import { computed, onMounted, ref } from "vue";
 import type { AboutInfo, ApiError } from "../api/generated";
+import logo from "../assets/logo.svg";
 import { about, toApiError } from "../api/queries";
 import { buildAboutDetails } from "../copyDetails";
 import { t } from "../i18n";
@@ -15,6 +17,9 @@ const copyAllWhat = t("about.copy_all_what");
 
 const info = ref<AboutInfo | null>(null);
 const error = ref<ApiError | null>(null);
+const page = computed(() =>
+  info.value === null ? undefined : { version: info.value.version, build: info.value.commit, date: info.value.build_date },
+);
 
 onMounted(async () => {
   try {
@@ -27,15 +32,16 @@ onMounted(async () => {
 
 <template>
   <section>
-    <h2>{{ t("about.title") }}</h2>
     <ErrorBox v-if="error" :error="error" />
     <p v-else-if="!info" class="muted">{{ t("common.loading") }}</p>
-    <dl v-else>
-      <dt>{{ t("about.version") }}</dt>
-      <dd>
-        <span data-testid="version-line">{{ info.version_line }}</span>
-        <CopyButton :text="info.version_line" :what="t('about.version')" />
-      </dd>
+    <template v-else>
+      <UiAboutPanel :brand="{ name: 'tgferry' }" :logo-src="logo" :page="page" detail="basic">
+        <template #actions>
+          <CopyButton :text="() => buildAboutDetails(info!)" :what="copyAllWhat" :label="copyAllLabel" />
+        </template>
+      </UiAboutPanel>
+      <h3>{{ t("about.title") }}</h3>
+    <dl>
       <dt>{{ t("about.config") }}</dt>
       <dd><code>{{ info.config }}</code> <CopyButton :text="info.config" :what="t('about.config')" /></dd>
       <dt>{{ t("about.data") }}</dt>
@@ -51,9 +57,7 @@ onMounted(async () => {
         <code>{{ SOURCE_URL }}</code> <CopyButton :text="SOURCE_URL" :what="t('about.source')" />
       </dd>
     </dl>
-    <p v-if="info" class="muted" data-testid="disclaimer">{{ t("about.disclaimer") }}</p>
-    <p v-if="info">
-      <CopyButton :text="() => buildAboutDetails(info!)" :what="copyAllWhat" :label="copyAllLabel" />
-    </p>
+      <p class="muted" data-testid="disclaimer">{{ t("about.disclaimer") }}</p>
+    </template>
   </section>
 </template>
