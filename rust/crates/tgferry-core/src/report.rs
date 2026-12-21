@@ -161,6 +161,43 @@ impl Report {
         }
     }
 
+    /// Build the report of a page-by-page run, which has no whole plan: what the state file holds for the pair.
+    /// Every moved message is its own unit (the pages do not keep album membership); the failures are the state's.
+    #[must_use]
+    pub fn from_state(
+        state: &State,
+        destination: ChatId,
+        outcome: &str,
+        started: i64,
+        finished: i64,
+        skipped: Skipped,
+    ) -> Self {
+        Self {
+            destination,
+            started,
+            finished,
+            outcome: outcome.to_owned(),
+            moved: state
+                .done
+                .iter()
+                .map(|&(_, id)| MovedUnit {
+                    first: id,
+                    messages: vec![id],
+                    album: false,
+                })
+                .collect(),
+            skipped,
+            failed: state
+                .failed
+                .iter()
+                .map(|f| FailedItem {
+                    message: f.message,
+                    error: f.reason.clone(),
+                })
+                .collect(),
+        }
+    }
+
     /// The report as text in `format`.
     pub fn render(&self, format: ReportFormat) -> Result<String, ReportError> {
         match format {

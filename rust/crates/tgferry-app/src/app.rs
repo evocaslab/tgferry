@@ -1820,6 +1820,7 @@ impl App {
             state: TransferState::Running,
             ..idle()
         });
+        let started_at = unix_now();
         let delay = self.inner.item_delay;
         let mut failed_seen = 0;
         let mut copy_told = false;
@@ -1871,7 +1872,40 @@ impl App {
         if let Outcome::FloodWait { seconds } = outcome {
             status.wait_seconds = Some(seconds);
         }
+        self.keep_paged_report(&store.load()?, job.to, outcome, started_at, &ctx.skipped);
         Ok(status)
+    }
+
+    /// Keep the report of a page-by-page run that just ended (it has no whole plan: the state file is the record).
+    fn keep_paged_report(
+        &self,
+        state: &resume::State,
+        to: ChatId,
+        outcome: Outcome,
+        started_at: i64,
+        skipped: &Skipped,
+    ) {
+        let ended = match outcome {
+            Outcome::Finished => "finished",
+            Outcome::Interrupted => "stopped",
+            Outcome::FloodWait { .. } => "paused",
+        };
+        let report = Report::from_state(
+            state,
+            to,
+            ended,
+            started_at,
+            unix_now(),
+            tgferry_core::report::Skipped {
+                duplicates: u64::from(skipped.repeated),
+                expired: u64::from(skipped.expired),
+                by_limit: 0,
+                at_destination: u64::from(skipped.present),
+            },
+        );
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.report = Some(report);
+        }
     }
 }
 
