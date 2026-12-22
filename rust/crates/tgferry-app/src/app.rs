@@ -932,12 +932,13 @@ impl App {
         // A new login may be another account: nothing read before is its.
         lock(&self.inner.histories)?.clear();
         self.stop_reads();
-        self.with_session(|s| {
+        let asked = self.with_session(|s| {
             s.login()
                 .request_code(&input.phone)
                 .map(drop)
                 .map_err(|e| telegram(&e))
-        })?;
+        });
+        self.counted_flood(None, ActivityKind::Login, asked)?;
         tracing::info!("login code requested");
         self.account()
     }
@@ -957,23 +958,25 @@ impl App {
 
     /// Send the login code.
     pub fn login_code(&self, input: &LoginSecret) -> Result<AccountStatus, ApiError> {
-        self.with_session(|s| {
+        let sent = self.with_session(|s| {
             s.login()
                 .submit_code(&input.secret)
                 .map(drop)
                 .map_err(|e| telegram(&e))
-        })?;
+        });
+        self.counted_flood(None, ActivityKind::Login, sent)?;
         self.after_login_step()
     }
 
     /// Send the 2FA password.
     pub fn login_password(&self, input: &LoginSecret) -> Result<AccountStatus, ApiError> {
-        self.with_session(|s| {
+        let sent = self.with_session(|s| {
             s.login()
                 .submit_password(&input.secret)
                 .map(drop)
                 .map_err(|e| telegram(&e))
-        })?;
+        });
+        self.counted_flood(None, ActivityKind::Login, sent)?;
         self.after_login_step()
     }
 
@@ -987,7 +990,8 @@ impl App {
             ));
         }
         if let Some(s) = guard.as_mut() {
-            s.login().sign_out().map_err(|e| telegram(&e))?;
+            let ended = s.login().sign_out().map_err(|e| telegram(&e));
+            self.counted_flood(None, ActivityKind::Login, ended)?;
         }
         *guard = None;
         lock(&self.inner.search)?.clear();
@@ -1437,7 +1441,9 @@ impl App {
                 "a transfer waits for Telegram: pause or cancel it first",
             ));
         }
-        self.launch(request).map(|status| self.with_waits(status))
+        // A resume calls `launch` itself and counts its wait in `wait_again`, so the count sits here.
+        let started = self.counted_flood(None, ActivityKind::Transfer, self.launch(request));
+        started.map(|status| self.with_waits(status))
     }
 
     fn launch(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {
@@ -1651,14 +1657,16 @@ impl App {
         request: &TransferRequest,
         op: u64,
     ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
-        let pair = pair(
+        let seen = pair(
             account,
             &self.inner.search,
             request.from,
             request.to,
             Lookup::Seen,
-        )
-        .map_err(|e| e.to_string())?;
+        );
+        let pair = self
+            .counted_flood(Some(op), ActivityKind::Transfer, seen)
+            .map_err(|e| e.to_string())?;
         let policy = policy_of(request);
         let kinds = filter_of(&request.kinds);
         let read = self.read_both(account, op, &policy, (pair.from.id, &kinds), pair.to.id);
@@ -1777,14 +1785,16 @@ impl App {
         request: &TransferRequest,
         op: u64,
     ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
-        let pair = pair(
+        let seen = pair(
             account,
             &self.inner.search,
             request.from,
             request.to,
             Lookup::Seen,
-        )
-        .map_err(|e| e.to_string())?;
+        );
+        let pair = self
+            .counted_flood(Some(op), ActivityKind::Transfer, seen)
+            .map_err(|e| e.to_string())?;
         let limits = limits_of(&request.range).map_err(|e| e.message)?;
         let query = chunk::Query {
             filter: filter_of(&request.kinds),

@@ -444,6 +444,39 @@ fn a_wait_on_the_lookup_of_a_clicked_resume_waits_for_the_user_when_continuing_i
     assert!(waits.resume_at_ms.is_some_and(|at| at > activity::now_ms()));
 }
 
+/// The waits of the last hour the status shows now.
+fn waits_last_hour(app: &App) -> u32 {
+    app.with_waits(idle()).waits_last_hour
+}
+
+#[test]
+fn a_wait_on_the_lookup_of_a_start_reaches_the_wait_log() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app_with_lookup_wait(dir.path(), 600);
+    let error = app.transfer_start(&request(None)).expect_err("a wait");
+    assert_eq!(error.code, ErrorCode::FloodWait);
+    assert_eq!(waits_last_hour(&app), 1);
+}
+
+#[test]
+fn a_flood_wait_met_outside_a_retry_is_counted_once_and_another_error_is_not() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[]);
+    let wait = ApiError {
+        wait_seconds: Some(40),
+        ..ApiError::new(ErrorCode::FloodWait, "wait")
+    };
+    let end = app.counted_flood::<()>(None, ActivityKind::Login, Err(wait));
+    assert_eq!(end.expect_err("kept").wait_seconds, Some(40));
+    let other = app.counted_flood::<()>(
+        None,
+        ActivityKind::Login,
+        Err(ApiError::new(ErrorCode::Telegram, "no")),
+    );
+    assert!(other.is_err());
+    assert_eq!(waits_last_hour(&app), 1);
+}
+
 /// A demo account whose source holds several pages, each taking a moment.
 fn long_chat(dir: &std::path::Path) -> App {
     let factory: Factory = Box::new(move |_| {

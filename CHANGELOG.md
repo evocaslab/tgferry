@@ -5,6 +5,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A wait Telegram asks for at login, logout, the start of a transfer or the delete check now counts toward "waits in the last hour" and the account-at-risk warning
+
 ## [0.2.53] - 2026-12-22
 
 ### Added
