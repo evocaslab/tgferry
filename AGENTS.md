@@ -52,7 +52,7 @@ zone's `needs` goes into `needs` in the same commit.
 | T1 push | `just q-check` | fmt, clippy `-D warnings`, Rust tests, generated types, UI checks (vue-tsc, eslint, vitest) |
 | T2 landing | `hq repos-ship` (local gate) and the `gate` job of `.github/workflows/app.yml` on a pull request | `just q-check` |
 | T3 main | `app.yml` on push to main | `gate`, `bundle-linux` (Linux archive), then `auto-release` |
-| T4 nightly | `.github/workflows/nightly.yml`, 01:17 UTC and on request (`gh workflow run nightly.yml`) | `just app-e2e` (Playwright axe, keyboard, 200 % text); blocks no merge or release; run it by hand too after a UI change |
+| T4 nightly | `.github/workflows/nightly.yml`, 01:17 UTC and on request (`gh workflow run nightly.yml`) | `just app-e2e` (Playwright axe, keyboard, 200 % text), and in a second job `just rust-deny` (cargo-deny); blocks no merge or release; run `app-e2e` by hand too after a UI change |
 
 - Environments: none (no server, no stage; a rule-4 criterion would need a real Telegram account, which the maintainer
   tests by hand on the `mtproto` feature). Promotion is a tag: the job `auto-release` (green push to main that changed

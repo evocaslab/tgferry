@@ -1,5 +1,6 @@
 # T4 of the dev flow (AGENTS.md): the checks too heavy for `just q-check`, once a night and on request.
-# `just app-e2e`: Playwright on the mocked backend (axe, keyboard, 200 % text); no Telegram, no secret, no Rust.
+# Job `e2e`, `just app-e2e`: Playwright on the mocked backend (axe, keyboard, 200 % text); no Telegram, no secret, no
+# Rust. Job `deny`, `just rust-deny`: cargo-deny on rust/deny.toml (advisories, licenses, bans, sources).
 # A separate workflow so a red night blocks no merge and no release. Always a GitHub-hosted runner: the browser needs
 # system packages (`--with-deps` uses sudo), and a public repository gets those minutes free.
 name: nightly
@@ -53,3 +54,19 @@ jobs:
           path: app/ui/test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
+        with:
+          tool: cargo-deny,just
+      # The runner's rustup installs the toolchain of rust/rust-toolchain.toml on first use.
+      - name: cargo-deny
+        run: just rust-deny
