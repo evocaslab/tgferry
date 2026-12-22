@@ -509,6 +509,7 @@ mod tests {
             content: ContentStats::default(),
             member: true,
             deleted: false,
+            pinned: false,
         }
     }
 

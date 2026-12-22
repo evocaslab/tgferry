@@ -41,7 +41,7 @@ again, and switch off any VPN.
 
 1. Open the Transfer screen. Step 1: pick the chat to move FROM. Your recent chats show at once; to find another one,
    type a part of its title, an @username, a t.me link or an id, and wait a moment. Step 2: pick the chat to move TO
-   (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. The star at the end of a row pins that chat to the top of both lists. The chats of the last transfer are picked
+   (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. Chats pinned in Telegram come first, marked "pinned in Telegram". The star at the end of a row is tgferry's own: a starred chat comes next in both lists, even an old one, so both kinds are one click away. The chats of the last transfer are picked
    again by themselves while they are among your recent chats.
 2. Step 3: tick what to move: text, photos, videos, files and so on. Every type is ticked at first: untick what you do not need, or press "Clear all" (or "Select all"). The choice is
    remembered for next time.

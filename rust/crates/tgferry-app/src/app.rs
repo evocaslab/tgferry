@@ -419,6 +419,7 @@ fn row(c: &ChatInfo, demo: bool) -> ChatRow {
         counted: demo || total > 0,
         member: c.member,
         deleted: c.deleted,
+        pinned: c.pinned,
     }
 }
 
@@ -1029,18 +1030,21 @@ impl App {
     fn search_once(&self, input: &ChatQuery) -> Result<ChatSearchResult, ApiError> {
         let demo = self.inner.demo;
         let all = input.all.unwrap_or(false);
-        let found = self.with_account(|a| {
+        let starred = input.starred.as_deref().unwrap_or_default();
+        let (found, starred_missing) = self.with_account(|a| {
             let mut search = lock(&self.inner.search)?;
             let now = Instant::now();
             // A listing of every chat (asked for, or needed for an id) is counted on screen and can be stopped: an
             // account may hold thousands of chats.
-            self.counted(Counted::Chats, |watch| {
+            let mut found = self.counted(Counted::Chats, |watch| {
                 if all {
                     search.find_all_watched(a, &input.query, now, watch)
                 } else {
                     search.find_watched(a, &input.query, now, watch)
                 }
-            })
+            })?;
+            let missing = search.add_starred(&mut found, starred);
+            Ok((found, missing))
         })?;
         Ok(ChatSearchResult {
             chats: found.chats.iter().map(|c| row(c, demo)).collect(),
@@ -1052,6 +1056,7 @@ impl App {
             },
             min_query: u32_of(search::MIN_QUERY),
             every_dialog: found.every_dialog,
+            starred_missing,
         })
     }
 

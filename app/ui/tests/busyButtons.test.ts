@@ -12,7 +12,7 @@ import type {
 
 // Start, Save (login keys) and Check (deletion): a spinner (aria-busy) while the call is out, and a second click or
 // Enter sends nothing.
-const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
+const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false, starred_missing: false };
 const idle = { state: "idle", total: 0, done: 0, kinds: [], reading: null, chunk: null, chunks: null } as unknown as TransferStatus;
 const finished = { ...idle, state: "finished" } as TransferStatus;
 const counts = { title: "Family", mode: "forward", kinds: [], selected: 1, selected_bytes: 1, expired: 0, duplicates: 0 } as unknown as PreviewInfo;

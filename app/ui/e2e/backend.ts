@@ -66,10 +66,11 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         counted: false,
         member: true,
         deleted: false,
+        pinned: false,
         ...extra,
       });
       const chats = [
-        chat(1, "Родина", "group"),
+        chat(1, "Родина", "group", { pinned: true }),
         chat(2, "Дуже довга назва каналу з новинами про роботу, яка не вміщується в один рядок на вузькому екрані", "channel", {
           username: "very_long_channel_name_for_wrapping_checks",
           protected: true,
@@ -140,10 +141,11 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         chat_search: (a) => {
           const q = String(a.query).trim().toLowerCase();
           const every_dialog = a.all === true;
-          if (q === "") return { chats, found_by: "recent", min_query: 2, every_dialog };
-          if (q.length < 2) return { chats, found_by: "too_short", min_query: 2, every_dialog };
+          const answer = { min_query: 2, every_dialog, starred_missing: false };
+          if (q === "") return { ...answer, chats, found_by: "recent" };
+          if (q.length < 2) return { ...answer, chats, found_by: "too_short" };
           const found = chats.filter((c) => c.title.toLowerCase().includes(q));
-          return { chats: found, found_by: "search", min_query: 2, every_dialog };
+          return { ...answer, chats: found, found_by: "search" };
         },
         delete_preview: () => ({ title: "Родина", count: 0 }),
         delete_run: () => ({ requested: 0, deleted: 0, failed: 0 }),

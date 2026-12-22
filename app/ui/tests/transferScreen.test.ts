@@ -28,7 +28,7 @@ const previewCancel = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve(re
 const savedPosition = vi.fn<(...args: unknown[]) => Promise<SavedPosition>>(() =>
   Promise.resolve({ kind: "none", after: null, moved: 0, saved_at_ms: null }),
 );
-const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
+const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false, starred_missing: false };
 vi.mock("../src/api/queries", () => ({
   chatSearch: () => Promise.resolve(recent),
   // The overview card has its own tests (chatOverview.test.ts); here it only must not break the screen.
@@ -103,6 +103,7 @@ const source: ChatRow = {
   counted: false,
   member: true,
   deleted: false,
+  pinned: false,
 };
 
 const counts: PreviewInfo = {

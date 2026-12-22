@@ -257,6 +257,8 @@ pub struct ChatRow {
     pub member: bool,
     /// A person whose account is deleted: a source (its history is still there), never a destination.
     pub deleted: bool,
+    /// Pinned in Telegram itself (not the app's star).
+    pub pinned: bool,
 }
 
 /// What a chat picker's search box holds: part of a title, an `@username`, a `t.me` link or an id; empty for the
@@ -270,6 +272,10 @@ pub struct ChatQuery {
     #[serde(default)]
     #[ts(optional)]
     pub all: Option<bool>,
+    /// The chats starred in the app: the recent list (an empty query) also holds those it does not show.
+    #[serde(default)]
+    #[ts(optional)]
+    pub starred: Option<Vec<i64>>,
 }
 
 /// How a picker answer was found.
@@ -297,6 +303,9 @@ pub struct ChatSearchResult {
     pub min_query: u32,
     /// Every dialog of the account is listed and searched (after a query with `all`), not only the recent ones.
     pub every_dialog: bool,
+    /// A starred chat is older than the recent list and every chat was never listed for it: a query with `all`
+    /// brings it.
+    pub starred_missing: bool,
 }
 
 /// Settings the user may change in the window.
