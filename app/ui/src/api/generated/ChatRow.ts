@@ -45,4 +45,8 @@ member: boolean,
 /**
  * A person whose account is deleted: a source (its history is still there), never a destination.
  */
-deleted: boolean, };
+deleted: boolean,
+/**
+ * Pinned in Telegram itself (not the app's star).
+ */
+pinned: boolean, };

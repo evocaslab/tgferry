@@ -18,7 +18,8 @@ vi.mock("../src/i18n", () => ({
 const { default: ChatPicker } = await import("../src/features/ChatPicker.vue");
 
 function row(id: number, title: string, kind = "group", member = true): ChatRow {
-  return { id, title, kind, protected: false, kinds: [], total: 0, username: null, counted: false, member, deleted: false };
+  const flags = { protected: false, counted: false, member, deleted: false, pinned: false };
+  return { id, title, kind, kinds: [], total: 0, username: null, ...flags };
 }
 
 /** A person who deleted their account, as the backend lists it from the dialogs. */
@@ -29,6 +30,7 @@ const recent: ChatSearchResult = {
   found_by: "recent",
   min_query: 2,
   every_dialog: false,
+  starred_missing: false,
 };
 
 function picker(modelValue: ChatRow | null = null, exclude: number | null = null, destination = false) {
@@ -92,7 +94,7 @@ describe("ChatPicker", () => {
   });
 
   it("shows the empty state and the error state", async () => {
-    chatSearch.mockResolvedValueOnce({ chats: [], found_by: "search", min_query: 2, every_dialog: false });
+    chatSearch.mockResolvedValueOnce({ chats: [], found_by: "search", min_query: 2, every_dialog: false, starred_missing: false });
     const w = picker();
     await flushPromises();
     expect(w.text()).toContain("picker.empty");
@@ -145,6 +147,7 @@ describe("ChatPicker", () => {
       found_by: "search",
       min_query: 2,
       every_dialog: false,
+      starred_missing: false,
     });
     const w = picker();
     await flushPromises();
@@ -168,14 +171,14 @@ describe("ChatPicker", () => {
           answerOld = resolve;
         }),
     );
-    chatSearch.mockResolvedValueOnce({ chats: [row(2, "Work")], found_by: "search", min_query: 2, every_dialog: false });
+    chatSearch.mockResolvedValueOnce({ chats: [row(2, "Work")], found_by: "search", min_query: 2, every_dialog: false, starred_missing: false });
     const input = w.find("input");
     await input.setValue("fam");
     vi.advanceTimersByTime(400);
     await input.setValue("work");
     vi.advanceTimersByTime(400);
     await flushPromises();
-    answerOld({ chats: [row(1, "Family")], found_by: "search", min_query: 2, every_dialog: false });
+    answerOld({ chats: [row(1, "Family")], found_by: "search", min_query: 2, every_dialog: false, starred_missing: false });
     await flushPromises();
     expect(chatSearch.mock.calls).toEqual([[""], ["fam"], ["work"]]);
     expect(w.findAll("li").map((li) => li.text())).toEqual([expect.stringContaining("Work")]);
@@ -187,7 +190,7 @@ describe("ChatPicker", () => {
     await flushPromises();
     const all = w.find(".search-all button");
     expect(all.text()).toContain("picker.all");
-    chatSearch.mockResolvedValueOnce({ chats: [deletedPerson], found_by: "search", min_query: 2, every_dialog: true });
+    chatSearch.mockResolvedValueOnce({ chats: [deletedPerson], found_by: "search", min_query: 2, every_dialog: true, starred_missing: false });
     await w.find("input").setValue("deleted");
     await all.trigger("click");
     await flushPromises();
@@ -208,7 +211,7 @@ describe("ChatPicker", () => {
   });
 
   it("a deleted account is shown but cannot be picked as a destination", async () => {
-    chatSearch.mockResolvedValueOnce({ chats: [deletedPerson, row(2, "Work")], found_by: "search", min_query: 2, every_dialog: true });
+    chatSearch.mockResolvedValueOnce({ chats: [deletedPerson, row(2, "Work")], found_by: "search", min_query: 2, every_dialog: true, starred_missing: false });
     const w = picker(null, null, true);
     await flushPromises();
     const [gone, work] = w.findAll("li button:not(.pin)");
@@ -225,6 +228,7 @@ describe("ChatPicker", () => {
       found_by: "search",
       min_query: 2,
       every_dialog: true,
+      starred_missing: false,
     });
     const w = picker();
     await flushPromises();
@@ -240,9 +244,40 @@ describe("ChatPicker", () => {
     expect(w.emitted("update:modelValue")).toEqual([[null]]);
   });
 
-  it("pins a chat to the top and keeps the pin", async () => {
-    const { pinned } = await import("../src/pins");
-    pinned.value = [];
+  it("an account with pins: Telegram's first and marked, then the starred, each picked with one click", async () => {
+    const { starred } = await import("../src/pins");
+    starred.value = [3];
+    const chats = [row(1, "Family"), row(2, "Work"), row(3, "Old"), { ...row(4, "News"), pinned: true }];
+    chatSearch.mockResolvedValue({ ...recent, chats });
+    const w = picker();
+    await flushPromises();
+    const rows = w.findAll("li button:not(.pin)");
+    expect(rows.map((b) => b.find(".row-text").text().split(" ")[0])).toEqual(["News", "Old", "Family", "Work"]);
+    expect(w.findAll("li").map((li) => li.find(".telegram-pinned").exists())).toEqual([true, false, false, false]);
+    await rows[0]?.trigger("click");
+    await rows[1]?.trigger("click");
+    expect(w.emitted("update:modelValue")).toEqual([[chats[3]], [chats[2]]]);
+    starred.value = [];
+  });
+
+  it("an account without pins marks none", async () => {
+    const w = picker();
+    await flushPromises();
+    expect(w.find(".telegram-pinned").exists()).toBe(false);
+  });
+
+  it("lists every chat once when a starred one is older than the recent list", async () => {
+    chatSearch.mockResolvedValueOnce({ ...recent, starred_missing: true });
+    chatSearch.mockResolvedValueOnce({ ...recent, chats: [...recent.chats, row(9, "Old")], every_dialog: true, starred_missing: false });
+    const w = picker();
+    await flushPromises();
+    expect(chatSearch.mock.calls).toEqual([[""], ["", true]]);
+    expect(w.text()).toContain("Old");
+  });
+
+  it("stars a chat to the top and keeps the star", async () => {
+    const { starred } = await import("../src/pins");
+    starred.value = [];
     const w = picker();
     await flushPromises();
     const stars = w.findAll("button.pin");

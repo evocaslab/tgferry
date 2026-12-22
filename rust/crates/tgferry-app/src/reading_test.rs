@@ -185,7 +185,47 @@ fn query(text: &str) -> ChatQuery {
     ChatQuery {
         query: text.to_owned(),
         all: None,
+        starred: None,
     }
+}
+
+/// A logged-in demo account with `pins` pinned in Telegram.
+fn pinning(dir: &std::path::Path, pins: &'static [i64]) -> App {
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        for id in pins {
+            fake.pin(*id);
+        }
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+#[test]
+fn a_picker_gets_telegram_s_pins_marked_and_first_and_none_without_pins() {
+    assert_eq!(first_three(&[5, 3]), [(5, true), (3, true), (1, false)]);
+    assert_eq!(first_three(&[]), [(1, false), (2, false), (3, false)]);
+}
+
+/// The first three picker rows, `(id, pinned)`, of an account with `pinned` pins; a starred chat 2 is listed already.
+fn first_three(pinned: &'static [i64]) -> Vec<(i64, bool)> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let found = pinning(dir.path(), pinned)
+        .chat_search(&ChatQuery {
+            starred: Some(vec![2]),
+            ..query("")
+        })
+        .expect("recent");
+    assert!(!found.starred_missing);
+    found
+        .chats
+        .iter()
+        .take(3)
+        .map(|c| (c.id, c.pinned))
+        .collect()
 }
 
 /// `call` in a thread, seen waiting, then answered without an error.
@@ -259,6 +299,7 @@ fn listing_every_chat_is_counted_and_can_be_stopped() {
     let every = ChatQuery {
         query: "arch".to_owned(),
         all: Some(true),
+        starred: None,
     };
     let asked = app.clone();
     let search = std::thread::spawn(move || asked.chat_search(&every));
