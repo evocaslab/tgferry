@@ -200,6 +200,10 @@ impl ContentStats {
 
 /// One dialog of the account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about a chat (protected, member, deleted, pinned), not a state machine"
+)]
 pub struct ChatInfo {
     /// Chat id.
     pub id: ChatId,
@@ -220,6 +224,9 @@ pub struct ChatInfo {
     /// A person's account is deleted: its history can still be read and forwarded, but nothing can be sent to it.
     #[serde(default)]
     pub deleted: bool,
+    /// Pinned in Telegram's main chat list. Only a dialog listing says so; a search or a lookup does not.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 const fn member_default() -> bool {
@@ -345,6 +352,7 @@ mod tests {
             content: ContentStats::default(),
             member,
             deleted,
+            pinned: false,
         };
         assert!(chat(true, false).usable_as(Role::Destination));
         assert!(chat(true, true).usable_as(Role::Source));
