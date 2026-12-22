@@ -9,6 +9,12 @@
 #       v* tag (merges and release commits left out). Prints the new version (only that with --dry-run, no file changes).
 #   scripts/app-release.sh notes <X.Y.Z|vX.Y.Z>
 #       Print that version's CHANGELOG.md section body (empty output when there is none).
+#   scripts/app-release.sh changed <since> [ref]
+#       Print `yes` when a new release is due (the shipped app changed between <since> and ref, default HEAD), else `no`.
+#       What the archives are built from: rust, app, assets, the guides and the bundle script. Build settings never
+#       count: rust/.cargo/config.toml, app/ui/pnpm-workspace.yaml. A change of only `devDependencies` in
+#       app/ui/package.json does not count, nor does the pnpm-lock.yaml change that comes with it; a lock file change
+#       on its own counts, and so does rust/Cargo.lock.
 #
 # No commit, no tag, no push: the caller does that (`just app-release-bump` locally, the workflow in CI).
 # Linux + macOS (bash 3.2, POSIX awk).
@@ -18,7 +24,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 usage() {
-  sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -136,12 +142,40 @@ cmd_notes() {
   awk -v h="## [$v]" 'index($0, h) == 1 { on = 1; next } on && /^## \[/ { exit } on { print }' CHANGELOG.md
 }
 
+runtime_package_json() {
+  git show "$1:app/ui/package.json" |
+    node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); delete p.devDependencies;
+      process.stdout.write(JSON.stringify(p))'
+}
+
+cmd_changed() {
+  [ $# -ge 1 ] && [ $# -le 2 ] || usage 2
+  local since="$1" ref="${2:-HEAD}" files other before after
+  files="$(git diff --name-only "$since" "$ref" -- rust app assets docs/GUIDE.md docs/GUIDE.en.md \
+    scripts/app-bundle.sh ':(exclude)rust/.cargo/config.toml' ':(exclude)app/ui/pnpm-workspace.yaml')"
+  if [ -z "$files" ]; then
+    echo no
+    return
+  fi
+  other="$(printf '%s\n' "$files" | grep -Ev '^app/ui/(package\.json|pnpm-lock\.yaml)$' || true)"
+  if [ -z "$other" ] && printf '%s\n' "$files" | grep -qx 'app/ui/package.json'; then
+    before="$(runtime_package_json "$since")"
+    after="$(runtime_package_json "$ref")"
+    if [ "$before" = "$after" ]; then
+      echo no
+      return
+    fi
+  fi
+  echo yes
+}
+
 [ $# -ge 1 ] || usage 2
 sub="$1"
 shift
 case "$sub" in
   bump) cmd_bump "$@" ;;
   notes) cmd_notes "$@" ;;
+  changed) cmd_changed "$@" ;;
   -h | --help) usage 0 ;;
   *) echo "unknown command: $sub" >&2; usage 2 ;;
 esac
