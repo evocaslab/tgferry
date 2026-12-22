@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.52] - 2026-12-22
+
+### Changed
+
+- Bump serde-saphyr to 3.0 (lock 3.1.0) (b12b015)
+
 ## [0.2.51] - 2026-12-21
 
 ### Changed
