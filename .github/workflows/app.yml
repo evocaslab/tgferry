@@ -253,9 +253,11 @@ jobs:
             exit 0
           fi
           last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
-          # What the archives are built from: the Rust code, the app, the texts, the guides and the bundle script.
-          if [ -n "$last" ] && git diff --quiet "$last" "$SHA" -- rust app assets docs/GUIDE.md docs/GUIDE.en.md \
-            scripts/app-bundle.sh; then
+          # Release only when the shipped app changed: build settings and dev dependencies alone do not count, the
+          # Rust lock file does (the rule is in the header of scripts/app-release.sh, command `changed`).
+          changed=yes
+          if [ -n "$last" ]; then changed="$(scripts/app-release.sh changed "$last" "$SHA")"; fi
+          if [ "$changed" = no ]; then
             echo "::notice::No app change since $last: no release."
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
