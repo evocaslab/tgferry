@@ -24,7 +24,7 @@
 //! The server search also finds chats the account is not in (strangers, public channels never joined). They come
 //! back with `member: false`: shown, marked, and refused as a source or a destination.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,8 @@ pub struct ChatSearch {
     all: Option<Kept>,
     queries: VecDeque<(String, Kept)>,
     seen: BTreeMap<ChatId, ChatInfo>,
+    /// Starred ids that a listing of every dialog did not hold (another account's, or a chat gone).
+    gone: BTreeSet<ChatId>,
 }
 
 fn normalized(query: &str) -> String {
@@ -124,6 +126,10 @@ impl ChatSearch {
         for c in chats {
             if global && !c.member && self.seen.get(&c.id).is_some_and(|old| old.member) {
                 c.member = true;
+            }
+            // A search answer does not say what is pinned: keep what the dialog list said.
+            if global {
+                c.pinned |= self.seen.get(&c.id).is_some_and(|old| old.pinned);
             }
             self.seen.insert(c.id, c.clone());
         }
@@ -281,6 +287,8 @@ impl ChatSearch {
         let key = normalized(query);
         if key.is_empty() {
             let mut chats = self.recent(account, now)?;
+            // Telegram already lists the pinned ones first; this keeps them inside the shown page whatever it does.
+            chats.sort_by_key(|c| !c.pinned);
             chats.truncate(SHOWN);
             return Ok(Found {
                 chats,
@@ -407,10 +415,33 @@ impl ChatSearch {
             if chat.content == ContentStats::default() {
                 chat.content = old.content.clone();
             }
+            chat.pinned = old.pinned;
         }
         // The account's answer of now decides, also a membership lost since.
         self.seen.insert(id, chat.clone());
         Ok(chat)
+    }
+
+    /// Add to the recent list (an empty query) the chats starred in the app that it does not show: any chat listed
+    /// or seen before, at no request. Returns whether some starred chat is still unknown and every dialog was never
+    /// listed for it, so [`Self::find_all`] may bring it. A chat missing from a full listing is not asked for again.
+    pub fn add_starred(&mut self, found: &mut Found, starred: &[ChatId]) -> bool {
+        if found.by != FoundBy::Recent {
+            return false;
+        }
+        let mut unknown = false;
+        for id in starred {
+            if let Some(chat) = self.seen.get(id) {
+                if !found.chats.iter().any(|c| c.id == *id) {
+                    found.chats.push(chat.clone());
+                }
+            } else if found.every_dialog {
+                self.gone.insert(*id);
+            } else if !self.gone.contains(id) {
+                unknown = true;
+            }
+        }
+        unknown
     }
 
     /// Drop the cached lists (after a transfer or a delete changed what the chats hold); the chats seen stay known.
