@@ -441,6 +441,35 @@ fn said_on(account: &mut FakeAccount, args: &[&str]) -> (String, String) {
     )
 }
 
+#[test]
+fn a_wait_met_by_list_reaches_the_wait_file_of_the_command_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("waits.json");
+    let mut account = big_account(1);
+    account
+        .script
+        .push_back(tgferry_core::traits::TransferError::FloodWait { seconds: 7 });
+    let ticks = std::cell::Cell::new(0_u64);
+    let start = Instant::now();
+    let now = || {
+        ticks.set(ticks.get() + 10);
+        start + std::time::Duration::from_secs(ticks.get())
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let screen = Screen::new(&mut err, false, &now);
+    let mut pause = |_: std::time::Duration| {};
+    let mut sleeper = Countdown::new(&screen, WaitLog::load(file.clone()), &mut pause);
+    list_on(&mut account, false, false, &mut out, &mut sleeper, &screen).expect("listed");
+    let now_ms = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("ms");
+    assert_eq!(WaitLog::load(file).recent(now_ms).count, 1);
+}
+
 /// A source chat (7) of `count` photos and an empty destination (8).
 fn big_account(count: usize) -> FakeAccount {
     let mut account = FakeAccount::default();
