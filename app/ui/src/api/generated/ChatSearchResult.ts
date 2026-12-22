@@ -21,4 +21,9 @@ min_query: number,
 /**
  * Every dialog of the account is listed and searched (after a query with `all`), not only the recent ones.
  */
-every_dialog: boolean, };
+every_dialog: boolean,
+/**
+ * A starred chat is older than the recent list and every chat was never listed for it: a query with `all`
+ * brings it.
+ */
+starred_missing: boolean, };

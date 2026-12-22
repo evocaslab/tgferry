@@ -44,7 +44,7 @@ use std::time::Duration;
 use grammers_client::client::{LoginToken, PasswordToken};
 use grammers_client::media::{Attribute, InputMedia, Media, Uploaded};
 use grammers_client::message::{InputMessage, Message as TgMessage};
-use grammers_client::peer::Peer;
+use grammers_client::peer::{Dialog, Peer};
 use grammers_client::session::storages::SqliteSession;
 use grammers_client::session::types::{PeerId, PeerRef};
 use grammers_client::tl;
@@ -357,7 +357,27 @@ fn chat_info(id: ChatId, peer: &Peer, member: bool) -> ChatInfo {
         content: ContentStats::default(),
         member,
         deleted,
+        pinned: false,
     }
+}
+
+/// Telegram's pin of a dialog in the main list (`dialog.pinned`). The dialog list holds the archived chats too
+/// (folder 1), whose pins are the archive's own: they do not count. Pins inside a chat folder (a filter) are not read.
+fn main_list_pinned(dialog: &tl::enums::Dialog) -> bool {
+    matches!(dialog, tl::enums::Dialog::Dialog(d) if d.pinned && d.folder_id != Some(ARCHIVE_FOLDER))
+}
+
+/// Telegram's folder id of the archive.
+const ARCHIVE_FOLDER: i32 = 1;
+
+/// The reference and row of one listed dialog, its pin included.
+async fn dialog_row(dialog: &Dialog) -> CallResult<Option<(PeerRef, ChatInfo)>> {
+    let peer = dialog.peer();
+    let row = row_of(peer, peer_member(peer, Reach::Mine)).await?;
+    Ok(row.map(|(reference, info)| {
+        let pinned = main_list_pinned(&dialog.raw);
+        (reference, ChatInfo { pinned, ..info })
+    }))
 }
 
 /// The title of a deleted account, as Telegram's apps show it.
@@ -717,7 +737,7 @@ impl Account for MtprotoAccount {
             let mut dialogs = client.iter_dialogs();
             let mut found = Vec::new();
             while let Some(dialog) = dialogs.next().await.map_err(|e| map_error(&e))? {
-                found.extend(row_of(dialog.peer(), peer_member(dialog.peer(), Reach::Mine)).await?);
+                found.extend(dialog_row(&dialog).await?);
                 if watch(found.len()).is_break() {
                     return Err(TransferError::Cancelled);
                 }
@@ -736,7 +756,7 @@ impl Account for MtprotoAccount {
             let mut dialogs = client.iter_dialogs().limit(limit);
             let mut found = Vec::new();
             while let Some(dialog) = dialogs.next().await.map_err(|e| map_error(&e))? {
-                found.extend(row_of(dialog.peer(), peer_member(dialog.peer(), Reach::Mine)).await?);
+                found.extend(dialog_row(&dialog).await?);
             }
             Ok::<_, TransferError>(found)
         })?;
@@ -1692,7 +1712,50 @@ mod tests {
             content: ContentStats::default(),
             member,
             deleted: false,
+            pinned: false,
         }
+    }
+
+    #[test]
+    fn a_pin_counts_in_the_main_list_only() {
+        let dialog = |pinned, folder_id| {
+            tl::enums::Dialog::Dialog(tl::types::Dialog {
+                pinned,
+                unread_mark: false,
+                view_forum_as_messages: false,
+                peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 1 }),
+                top_message: 0,
+                read_inbox_max_id: 0,
+                read_outbox_max_id: 0,
+                unread_count: 0,
+                unread_mentions_count: 0,
+                unread_reactions_count: 0,
+                unread_poll_votes_count: 0,
+                notify_settings: tl::enums::PeerNotifySettings::Settings(
+                    tl::types::PeerNotifySettings {
+                        show_previews: None,
+                        silent: None,
+                        mute_until: None,
+                        ios_sound: None,
+                        android_sound: None,
+                        other_sound: None,
+                        stories_muted: None,
+                        stories_hide_sender: None,
+                        stories_ios_sound: None,
+                        stories_android_sound: None,
+                        stories_other_sound: None,
+                    },
+                ),
+                pts: None,
+                draft: None,
+                folder_id,
+                ttl_period: None,
+            })
+        };
+        assert!(main_list_pinned(&dialog(true, None)));
+        assert!(main_list_pinned(&dialog(true, Some(0))));
+        assert!(!main_list_pinned(&dialog(true, Some(ARCHIVE_FOLDER))));
+        assert!(!main_list_pinned(&dialog(false, None)));
     }
 
     #[test]
