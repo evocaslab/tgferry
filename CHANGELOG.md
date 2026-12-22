@@ -9,6 +9,7 @@ versioning: [SemVer](https://semver.org/).
 
 - The chat pickers list the chats pinned in Telegram first and mark them; starred chats follow, an old one too, so
   both are picked with one click (B-261207-tgferry-pinned-chats).
+
 ## [0.2.52] - 2026-12-22
 
 ### Changed
