@@ -29,7 +29,19 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 # Only the toolchain file is copied here, so a source change does not invalidate this stage. The pinned channel is also
 # the default: `cargo install` runs outside rust/, where no rust-toolchain.toml applies.
 COPY rust/rust-toolchain.toml /tmp/rust-toolchain.toml
-RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none \
+# rustup-init is downloaded from a pinned version path and checked against a sha256 copied from the published
+# `rustup-init.sha256` next to it (no `curl | sh`). Bump: set RUSTUP_VERSION and both hashes from
+# https://static.rust-lang.org/rustup/archive/<version>/<triple>/rustup-init.sha256
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
+RUN arch=$(uname -m); case "$arch" in aarch64) sum=$RUSTUP_SHA256_AARCH64 ;; *) arch=x86_64; sum=$RUSTUP_SHA256_X86_64 ;; esac \
+    && mkdir /tmp/rustup-dl && cd /tmp/rustup-dl \
+    && curl -fsSLo rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-gnu/rustup-init" \
+    && echo "${sum}  rustup-init" | sha256sum -c - \
+    && chmod +x rustup-init \
+    && ./rustup-init -y --profile minimal --default-toolchain none \
+    && cd / && rm -rf /tmp/rustup-dl \
     && channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /tmp/rust-toolchain.toml) \
     && { [ -n "$channel" ] || { echo "no channel in rust/rust-toolchain.toml" >&2; exit 1; }; } \
     && rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy \
@@ -38,10 +50,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/cache/install-target \
     CARGO_TARGET_DIR=/cache/install-target cargo install tauri-cli --version '^2' --locked
-RUN arch=$(uname -m); case "$arch" in aarch64) narch=arm64 ;; *) narch=x64 ;; esac \
-    && mkdir -p /opt/node \
-    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" \
-      | tar -xJ -C /opt/node --strip-components=1 \
+# Node: the sha256 values are from https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt; bump them with NODE_VERSION.
+ARG NODE_SHA256_X64=60e3b0a8500819514aca603487c254298cd776de0698d3cd08f11dba5b8289a8
+ARG NODE_SHA256_ARM64=6b0863fb9f627bf4a6c5948dce1de4398174a2e05dbe717503d828e211ca01f0
+RUN arch=$(uname -m); case "$arch" in aarch64) narch=arm64; sum=$NODE_SHA256_ARM64 ;; *) narch=x64; sum=$NODE_SHA256_X64 ;; esac \
+    && mkdir -p /opt/node /tmp/node-dl \
+    && curl -fsSLo /tmp/node-dl/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" \
+    && echo "${sum}  /tmp/node-dl/node.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/node-dl/node.tar.xz -C /opt/node --strip-components=1 \
+    && rm -rf /tmp/node-dl \
     && npm install -g "pnpm@${PNPM_VERSION}" >/dev/null
 # The smoke check (`just app-bundle-docker-check` builds up to here): every tool the build stage needs answers.
 RUN cargo --version && rustc --version && cargo tauri --version && node --version && pnpm --version \
