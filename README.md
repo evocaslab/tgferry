@@ -3,6 +3,8 @@
 tgferry moves messages between two chats of one Telegram account, by content type, for a person who runs it on their
 own account.
 
+Status: experimental (0.x releases; see [Current state](#current-state)).
+
 - **What.** A Rust core with a CLI and a desktop window (Tauri 2 + Vue 3), in Ukrainian (default) and English, with a
   dry-run preview, dedupe, backoff, pause and resume.
 - **Why.** Sorting media between chats by hand is slow; tgferry picks messages by type and resumes from a state file
@@ -15,16 +17,21 @@ A project of `evocaslab`, formerly named `tg-media-move`.
 tgferry is an independent tool that uses the Telegram API with your own `api_id`; it is not made, endorsed or
 supported by Telegram. Brand: [docs/brand.md](docs/brand.md).
 
-Status: a working skeleton. The window, the CLI, the transfer logic (dedupe, backoff, pause and resume, resume from a
+## Current state
+
+A working skeleton. The window, the CLI, the transfer logic (dedupe, backoff, pause and resume, resume from a
 state file) and the tests run on a **fake account** (demo mode). The real Telegram (MTProto, `grammers`) client is written
-behind the cargo feature `mtproto` (off by default) and compiled, but never run against Telegram: the first run on the
-owner's own account is the section "First real run" below. The window uses it when built with `--features mtproto`
+behind the cargo feature `mtproto` (off by default in a plain cargo build; the release archives are built with it);
+the steps for a first run on your own account are in [First real run](#first-real-run-the-account-owner-command-line-linux-or-windows).
+The window uses it when built with `--features mtproto`
 (login screen with "stay logged in" and log out, a three-step Transfer screen: the source chat, then the destination,
 each picked from the recent chats or by a server search (title, `@username`, `t.me` link or id; debounced, at least 2
 characters, cached, so the app never lists every dialog), then what to move with a dry-run preview, progress with speed and time left, and an optional delete of the moved messages with an explicit
 confirmation that carries the count, off by default); the maintainer's first real-account run worked (R-2611211521-dce3), so the "not checked" banner is gone. Backlog: HQ `B-261118-telegram-media-transfer-rust`.
 
 Guides for the person who runs it: [docs/GUIDE.md](docs/GUIDE.md) (Ukrainian), [docs/GUIDE.en.md](docs/GUIDE.en.md).
+Why the name and the design choices: [decision records](docs/decisions/). Reporting a vulnerability and what the app
+keeps on your computer: [SECURITY.md](SECURITY.md).
 
 ## Portable download
 
@@ -86,8 +93,8 @@ just app-e2e                 # browser checks of the UI on a mocked backend: axe
 
 ## First real run (the account owner, command line, Linux or Windows)
 
-Nothing here has run against Telegram yet; use your own account and two throwaway chats (for example two new private
-channels or "Saved Messages" and a new group), and read each result before the next step.
+For a first run, use your own account and two throwaway chats (for example two new private channels or
+"Saved Messages" and a new group), and read each result before the next step.
 
 1. Get the keys: <https://my.telegram.org>, API development tools, create an application, copy `api_id` and `api_hash`.
 2. Log in (builds the real client; the first build downloads and compiles `grammers`, a few minutes):
