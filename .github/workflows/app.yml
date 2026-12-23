@@ -93,7 +93,7 @@ jobs:
             rust
             app/src-tauri
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: just,tauri-cli@2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -153,7 +153,7 @@ jobs:
             chmod +x "$RUNNER_TEMP/shim/unzip"
             echo "$RUNNER_TEMP/shim" >>"$GITHUB_PATH"
           fi
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: just,tauri-cli@2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
