@@ -5,3 +5,4 @@ parent: tgferry
 tech: "GitHub Actions"
 sources:
   - {kind: file, ref: .github/workflows/app.yml}
+description: "On a pull request autofix.yml commits what the fixer hooks, lint fixes and regeneration change, runs the gate on that commit and reports it as the required check."
