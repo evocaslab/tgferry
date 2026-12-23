@@ -30,6 +30,7 @@ characters, cached, so the app never lists every dialog), then what to move with
 confirmation that carries the count, off by default); the maintainer's first real-account run worked (R-2611211521-dce3), so the "not checked" banner is gone. Backlog: HQ `B-261118-telegram-media-transfer-rust`.
 
 Guides for the person who runs it: [docs/GUIDE.md](docs/GUIDE.md) (Ukrainian), [docs/GUIDE.en.md](docs/GUIDE.en.md).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 Why the name and the design choices: [decision records](docs/decisions/). Reporting a vulnerability and what the app
 keeps on your computer: [SECURITY.md](SECURITY.md).
 
