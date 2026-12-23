@@ -1,6 +1,11 @@
 # The one gate: formatter, clippy, tests, generated types and the UI checks; fixers run first.
 [group('quality')]
-q-check: q-lint q-types q-test app-check
+q-check: q-lint q-types q-test app-check q-release-test
+
+# Which commits make a release: the cases of `app-release.sh changed`.
+[group('quality')]
+q-release-test:
+    {{ justfile_directory() }}/scripts/app-release-test.sh
 
 # Edit loop: formatter and clippy on the Rust workspace, no tests. Not a substitute for q-check.
 [group('quality')]

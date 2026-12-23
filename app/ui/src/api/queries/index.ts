@@ -41,8 +41,8 @@ export const saveSettings = (stayLoggedIn: boolean): Promise<SettingsInfo> =>
  * One picker answer: recent chats for an empty query, else a bounded search (the backend caches and limits it). `all`
  * lists every dialog of the account first (slower, kept a while), so an old chat such as a deleted account is found.
  */
-export const chatSearch = (query: string, all = false): Promise<ChatSearchResult> =>
-  call("chat_search", all ? { query, all } : { query });
+export const chatSearch = (query: string, all = false, starred: number[] = []): Promise<ChatSearchResult> =>
+  call("chat_search", { query, ...(all && { all }), ...(starred.length > 0 && { starred }) });
 export const deletePreview = (): Promise<DeleteInfo> => call("delete_preview");
 export const deleteRun = (confirmCount: number): Promise<DeleteResult> =>
   call("delete_run", { confirm_count: confirmCount });
