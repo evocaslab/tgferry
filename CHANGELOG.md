@@ -5,6 +5,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.58] - 2026-12-24
+
+### Changed
+
+- chore: the gate action takes pnpm from packageManager too (d20a890)
+- docs: the dev-flow model says where the workflows take the pnpm version (e36fc3f)
+- chore: pin pnpm by packageManager, not by the lock file (e6cd932)
+
 ## [0.2.57] - 2026-12-24
 
 ### Changed
