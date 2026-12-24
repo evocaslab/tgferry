@@ -9,6 +9,7 @@ versioning: [SemVer](https://semver.org/).
 
 - Shared UI kit 0.74.0: the About screen shows the build and date once, and a long value in the status bar wraps instead
   of being cut off
+
 ## [0.2.56] - 2026-12-24
 
 ### Changed
