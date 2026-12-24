@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/tgferry-core", "crates/tgferry-cli", "crates/tgferry-app"]
 
 [workspace.package]
-version = "0.2.55"
+version = "0.2.56"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -14,7 +14,7 @@ publish = false
 [workspace.dependencies]
 # On crates.io the package carries the org prefix; the code and the dependency key stay `tgferry-core`. The version is
 # the one a published `evocaslab-tgferry-cli` asks for; scripts/app-release.sh raises it with the workspace version.
-tgferry-core = { package = "evocaslab-tgferry-core", path = "crates/tgferry-core", version = "0.2.55" }
+tgferry-core = { package = "evocaslab-tgferry-core", path = "crates/tgferry-core", version = "0.2.56" }
 clap = { version = "4", features = ["derive"] }
 directories = "6"
 serde = { version = "1", features = ["derive"] }

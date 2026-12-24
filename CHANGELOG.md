@@ -9,6 +9,16 @@ versioning: [SemVer](https://semver.org/).
 
 - Shared UI kit 0.74.0: the About screen shows the build and date once, and a long value in the status bar wraps instead
   of being cut off
+## [0.2.56] - 2026-12-24
+
+### Changed
+
+- docs: link the CHANGELOG from the README, so dossier check passes (37a3052)
+- fix(ci): run the release test by a relative path, so the gate works on Windows (4637040)
+- chore(deps-dev): bump the minor-and-patch group across 1 directory with 4 updates (486bf0e)
+- ci: install-action 2.91.2, drop the Windows unzip shim (d022517)
+- chore(deps): bump install-action to 2.91.2 and setup-uv to 10.4.2 (68c9c66)
+- chore(deps): bump the minor-and-patch group across 1 directory with 3 updates (463a4a0)
 
 ## [0.2.55] - 2026-12-23
 
