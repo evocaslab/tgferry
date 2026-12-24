@@ -25,7 +25,7 @@ a change of that rule.
 | Local piece | Reason |
 | --- | --- |
 | `copyDetails.ts` | hides phone numbers, api hashes and login codes, which the shared `redactSecrets` does not cover |
-| `features/AboutScreen.vue` | lists the app folders; `UiAboutPanel` is not in the Vuetify-free entry |
+| `features/AboutScreen.vue` | shows `UiAboutPanel` and adds the app folders, licence, source and disclaimer |
 | `features/ErrorBox.vue` | an inline error with focus control; the shared ones are a snackbar and a full page |
 | focus ring rules in `style.css` | a few lines in the app's own colours |
 | `i18n.ts` | the texts come from the backend tables with numbered placeholders |
