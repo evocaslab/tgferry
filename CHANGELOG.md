@@ -5,6 +5,21 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.55] - 2026-12-23
+
+### Changed
+
+- docs(dev-flow): the model names the autofix workflow (f981f49)
+- ci: commit every possible auto-fix on pull requests (ac0fc3f)
+- docs: README front door (maturity line and links for dossier front-door) (9e6b00f)
+- ci: run cargo-deny in the nightly workflow (158537e)
+- chore(deps): bump https://github.com/evocaslab/dossier (#41) (7952530)
+- docs: dev-flow model names when a release is made (30e4e35)
+- ci: auto-release skips build settings and dev dependencies (9ba6cbb)
+- Dependabot: no cooldown for our own packages (da82766)
+- Verify rustup-init and Node downloads by pinned sha256 in the bundle Dockerfile (5d5a90d)
+- chore(deps): bump tokio in /rust in the minor-and-patch group (5fbda28)
+
 ## [0.2.54] - 2026-12-22
 
 ### Fixed

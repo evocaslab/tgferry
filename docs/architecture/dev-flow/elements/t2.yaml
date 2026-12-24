@@ -5,3 +5,5 @@ parent: tgferry
 tech: "GitHub Actions"
 sources:
   - {kind: file, ref: .github/workflows/app.yml}
+  - {kind: file, ref: .github/actions/gate/action.yml}
+description: "On a pull request autofix.yml commits what the fixer hooks, lint fixes and regeneration change, runs the gate on that commit and reports it as the required check. The gate's steps (toolchain, install-action, UI packages, just q-check) are the composite action .github/actions/gate."

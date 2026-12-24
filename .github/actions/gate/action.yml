@@ -1,0 +1,31 @@
+# The app gate after checkout: app.yml's `gate` job and autofix.yml's `autofix-gate` job both run it.
+name: gate
+description: fmt, clippy, tests, generated types and UI checks of the checked-out tree (`just q-check`)
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with:
+        components: rustfmt, clippy
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: rust
+        lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
+    - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
+      with:
+        tool: just
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: 12
+        package_json_file: app/ui/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: Install the UI packages
+      shell: bash
+      run: just app-install
+    - name: Gate (fmt, clippy, tests, generated types, UI checks)
+      shell: bash
+      run: just q-check
