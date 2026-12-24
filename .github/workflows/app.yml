@@ -93,7 +93,7 @@ jobs:
             rust
             app/src-tauri
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: just,tauri-cli@2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -143,17 +143,7 @@ jobs:
             rust
             app/src-tauri
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-      # The Windows image lost `unzip` (actions/runner-images#15504), which install-action needs; the image has 7z.
-      # Remove this step once the pinned install-action is v2.90.19 or newer (it falls back to 7z itself).
-      - name: unzip through 7z
-        run: |
-          if ! command -v unzip >/dev/null; then
-            mkdir -p "$RUNNER_TEMP/shim"
-            printf '#!/bin/sh\n[ "$1" = -q ] && shift\nexec 7z x -y -bso0 -bsp0 "$@"\n' >"$RUNNER_TEMP/shim/unzip"
-            chmod +x "$RUNNER_TEMP/shim/unzip"
-            echo "$RUNNER_TEMP/shim" >>"$GITHUB_PATH"
-          fi
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: just,tauri-cli@2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
