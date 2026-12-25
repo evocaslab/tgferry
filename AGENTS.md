@@ -22,8 +22,9 @@ Best practices live in HQ `practices/` (index: `~/dev/hq/practices/README.md`); 
   keep the redacted `Debug`. Config, data and logs go to the OS app folders (`paths.rs`).
 - Dependencies come from crates.io and npm only; no private packages, no secrets in CI beyond `GITHUB_TOKEN`. One
   exception: the shared UI kit `@evocaslab/ui` (a public GitHub repo), pinned to a tag or a full commit sha
-  (`github:evocaslab/ui#<ref>`), as the other evocaslab apps take it. Use only its Vuetify-free `@evocaslab/ui/activity`
-  entry here (status bar, activity log, toasts, copy).
+  (`github:evocaslab/ui#<ref>`), as the other evocaslab apps take it. Use only its Vuetify-free parts here:
+  the `@evocaslab/ui/activity` entry (status bar, activity log, toasts, copy), the plain stylesheets behind
+  `PageHeader.vue` (screen heading and main action) and `testing/plain-elements` in the browser tests.
 - Activity: every backend step the user waits on (connect, login, fetch, transfer, retry, error) is recorded as an
   `ActivityEvent` (`activity.rs`; text keys in `assets/i18n`, ids and counts only, never secrets or message text) and
   shown by the status bar and the activity panel. A new command adds its line in `activity::for_command`.

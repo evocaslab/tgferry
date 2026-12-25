@@ -17,6 +17,7 @@ import { openGuide } from "../guideLink";
 import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 import ErrorBox from "./ErrorBox.vue";
+import PageHeader from "./PageHeader.vue";
 
 const info = ref<CredentialsInfo | null>(null);
 const status = ref<AccountStatus | null>(null);
@@ -35,6 +36,7 @@ const showHash = ref(false);
 const showSecret = ref(false);
 const showPassword = computed(() => t("common.show_password"));
 const hidePassword = computed(() => t("common.hide_password"));
+const header = computed(() => ({ title: t("login.title"), subtitle: t("login.intro") }));
 
 const state = computed(() => status.value?.state ?? "logged_out");
 
@@ -122,14 +124,13 @@ onMounted(refresh);
 
 <template>
   <section>
-    <h2>{{ t("login.title") }}</h2>
-    <p class="muted">{{ t("login.intro") }}</p>
+    <PageHeader :title="header.title" :subtitle="header.subtitle" />
     <p><button type="button" @click="openGuide('why-two')">{{ t("login.why") }}</button></p>
     <p v-if="loading" class="muted">{{ t("common.loading") }}</p>
     <ErrorBox v-if="error" :error="error" :focus="errorByUser" />
 
     <form class="card" @submit.prevent="save">
-      <h3>{{ t("login.api.title") }}</h3>
+      <h2>{{ t("login.api.title") }}</h2>
       <p class="muted">{{ t("login.api.help") }}</p>
       <p><button type="button" @click="openGuide('keys')">{{ t("login.api.guide") }}</button></p>
       <p v-if="info?.configured" class="ok">{{ t("login.api.saved", info.api_id ?? 0) }}</p>
@@ -159,7 +160,7 @@ onMounted(refresh);
     </form>
 
     <div class="card">
-      <h3>{{ t("login.account") }}</h3>
+      <h2>{{ t("login.account") }}</h2>
       <p>{{ t(`login.state.${state}`) }}</p>
       <p v-if="state !== 'logged_in'">
         <button type="button" @click="openGuide('login')">{{ t("login.guide") }}</button>

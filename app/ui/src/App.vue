@@ -47,6 +47,13 @@ watch(guideTarget, (section) => {
   if (section) tab.value = "guide";
 });
 
+/** The guide's main action: open the login screen; its button is gone then, so the focus goes to the tab. */
+async function openLogin(): Promise<void> {
+  tab.value = "login";
+  await nextTick();
+  document.getElementById("tab-login")?.focus();
+}
+
 /** Arrow keys, Home and End move between the tabs; focus follows the selected tab (WAI-ARIA tabs pattern). */
 async function onKey(e: KeyboardEvent, i: number): Promise<void> {
   const last = tabs.length - 1;
@@ -108,11 +115,11 @@ onBeforeUnmount(() => {
   <a class="skip" href="#main">{{ t("app.skip") }}</a>
   <header ref="bar" class="bar" :class="{ tall }">
     <div class="top">
-      <h1 class="brand">
+      <p class="brand">
         <!-- Decorative: the title beside it names the app. The mark is a placeholder (assets/logo.svg). -->
         <img :src="logo" alt="" width="28" height="28" />
         {{ t("app.title") }}
-      </h1>
+      </p>
       <div>
         <label for="lang" class="muted">{{ t("app.lang") }}</label>
         <select id="lang" :value="lang" @change="setLang(($event.target as HTMLSelectElement).value === 'en' ? 'en' : 'ua')">
@@ -145,7 +152,7 @@ onBeforeUnmount(() => {
     <p v-if="demo === true" class="banner">{{ t("app.demo") }}</p>
     <p v-else-if="demo === false && !realClient" class="banner" role="status">{{ t("app.not_built") }}</p>
     <div id="panel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
-      <GuideScreen v-if="tab === 'guide'" />
+      <GuideScreen v-if="tab === 'guide'" @login="openLogin" />
       <LoginScreen v-else-if="tab === 'login'" />
       <TransferScreen v-else-if="tab === 'transfer'" />
       <AboutScreen v-else />

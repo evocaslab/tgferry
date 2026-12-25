@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import type { ApiError } from "../api/generated";
 import { guide, toApiError } from "../api/queries";
 import { COPIED_MS, copyText } from "../clipboard";
@@ -7,7 +7,13 @@ import { guideTarget } from "../guideLink";
 import { lang, t } from "../i18n";
 import { renderMarkdown } from "../markdown";
 import ErrorBox from "./ErrorBox.vue";
+import PageHeader from "./PageHeader.vue";
 
+const emit = defineEmits<{ login: [] }>();
+
+// The guide's own `# Title` line is the screen's heading (PageHeader), so it is not rendered a second time.
+const title = ref("");
+const header = computed(() => ({ fallback: t("tab.guide"), subtitle: t("guide.subtitle"), action: t("guide.start") }));
 const html = ref("");
 const loading = ref(true);
 const error = ref<ApiError | null>(null);
@@ -16,7 +22,10 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = null;
   try {
-    html.value = renderMarkdown(await guide(lang.value), { copyLabel: t("copy.label") });
+    const markdown = await guide(lang.value);
+    const heading = /^#\s+(.*)\n/.exec(markdown);
+    title.value = heading?.[1]?.trim() ?? "";
+    html.value = renderMarkdown(markdown.slice(heading?.[0].length ?? 0), { copyLabel: t("copy.label") });
   } catch (e) {
     error.value = toApiError(e);
   } finally {
@@ -62,6 +71,7 @@ watch(lang, load);
 
 <template>
   <section>
+    <PageHeader :title="title || header.fallback" :subtitle="header.subtitle" :action="header.action" @action="emit('login')" />
     <p v-if="loading" class="muted">{{ t("common.loading") }}</p>
     <ErrorBox v-else-if="error" :error="error" />
     <!-- eslint-disable-next-line vue/no-v-html, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the renderer escapes the markdown first; the click is delegated to the real copy buttons inside, so Enter and Space reach it (pinned by e2e/keyboard.spec.ts); omma:ignore vue-v-html the renderer escapes the markdown first -->
