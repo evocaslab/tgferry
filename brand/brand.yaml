@@ -1,6 +1,7 @@
 # Brand source of truth for tgferry, an app of EvoCASLab. Prose and rules: ../docs/brand.md. The mark is
 # logo.svg in this folder (the master of every app icon).
 schema: 1
+profile: web
 
 languages:
   - {code: uk, label: Укр, name: Українська}
