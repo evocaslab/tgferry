@@ -68,14 +68,21 @@ header.bar > * {
   padding: 0 16px;
   box-sizing: border-box;
 }
-header.bar h1 {
-  font-size: 1.25rem;
-  margin: 8px 0;
-}
-header.bar h1.brand {
+header.bar .brand {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 8px 0;
+}
+/* The screen's heading (UiPageHeader), set apart from the content under it. */
+.ui-page__header {
+  margin-bottom: 1.5rem;
+}
+/* The guide as running text at a readable measure. */
+.guide {
+  max-width: 70ch;
 }
 header.bar label {
   display: inline;
@@ -535,6 +542,12 @@ button[aria-busy="true"]::before {
   --ui-activity-border: var(--line);
   --ui-activity-warning: var(--fg);
   --focus-ring: 2px solid var(--accent);
+  /* The kit's page heading and main action. */
+  --ui-ink: var(--fg);
+  --ui-muted: var(--muted);
+  --ui-surface: var(--bg);
+  --ui-primary: var(--accent);
+  --ui-on-primary: var(--accent-fg);
 }
 /* The status bar is the last row of the sticky top bar, so it follows the bar's rule (it scrolls away only when the
    bar would take over a short window). */

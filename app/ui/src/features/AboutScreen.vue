@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { UiAboutPanel } from "@evocaslab/ui/activity";
+import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, onMounted, ref } from "vue";
 import type { AboutInfo, ApiError } from "../api/generated";
 import logo from "../assets/logo.svg";
@@ -14,6 +15,7 @@ const SOURCE_URL = "https://github.com/evocaslab/tgferry";
 
 const copyAllLabel = t("about.copy_all");
 const copyAllWhat = t("about.copy_all_what");
+const header = computed(() => ({ title: t("about.title"), subtitle: t("about.subtitle") }));
 
 const info = ref<AboutInfo | null>(null);
 const error = ref<ApiError | null>(null);
@@ -32,6 +34,7 @@ onMounted(async () => {
 
 <template>
   <section>
+    <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <ErrorBox v-if="error" :error="error" />
     <p v-else-if="!info" class="muted">{{ t("common.loading") }}</p>
     <template v-else>
@@ -40,7 +43,6 @@ onMounted(async () => {
           <CopyButton :text="() => buildAboutDetails(info!)" :what="copyAllWhat" :label="copyAllLabel" />
         </template>
       </UiAboutPanel>
-      <h3>{{ t("about.title") }}</h3>
     <dl>
       <dt>{{ t("about.config") }}</dt>
       <dd><code>{{ info.config }}</code> <CopyButton :text="info.config" :what="t('about.config')" /></dd>

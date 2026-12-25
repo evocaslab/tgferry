@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type {
   ApiError,
@@ -50,6 +51,7 @@ async function reportText(): Promise<string> {
   return status.value ? buildReport(status.value, t, await loadBuildInfo()) : "";
 }
 
+const header = computed(() => ({ title: t("transfer.title"), subtitle: t("transfer.subtitle") }));
 const fromLabel = computed(() => t("transfer.from"));
 const toLabel = computed(() => t("transfer.to"));
 const reportLabel = computed(() => t("copy.report"));
@@ -546,7 +548,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section>
-    <h2>{{ t("transfer.title") }}</h2>
+    <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <ErrorBox v-if="error" :error="error" :focus="errorByUser" />
     <form class="card" @submit.prevent="start">
       <fieldset class="step">
@@ -832,7 +834,7 @@ onBeforeUnmount(() => {
     </form>
 
     <form v-if="state === 'finished'" class="card" @submit.prevent="runDelete">
-      <h3>{{ t("transfer.delete.title") }}</h3>
+      <h2>{{ t("transfer.delete.title") }}</h2>
       <p class="muted">{{ t("transfer.delete.help") }}</p>
       <ErrorBox v-if="deleteError" :error="deleteError" focus />
       <button type="button" :disabled="deleting" :aria-busy="deleting" @click="checkDelete">
