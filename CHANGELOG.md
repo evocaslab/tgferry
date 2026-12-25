@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.60] - 2026-12-25
+
 ### Changed
 
 - Every screen starts with a clear heading and a line that says what it is for; the guide has a button that opens the

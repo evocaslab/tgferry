@@ -2,7 +2,7 @@
   "name": "tgferry-ui",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.2.59",
+  "version": "0.2.60",
   "packageManager": "pnpm@12.21.0",
   "type": "module",
   "scripts": {
