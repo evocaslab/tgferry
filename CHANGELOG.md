@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.59] - 2026-12-25
+
+### Changed
+
+- chore: shared UI kit 0.77.0 (e31d058)
+- brand: name the kit profile (web) (1fba7dd)
+
 ## [0.2.58] - 2026-12-24
 
 ### Changed
