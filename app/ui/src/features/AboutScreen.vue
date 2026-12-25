@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { UiAboutPanel } from "@evocaslab/ui/activity";
+import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, onMounted, ref } from "vue";
 import type { AboutInfo, ApiError } from "../api/generated";
 import logo from "../assets/logo.svg";
@@ -8,7 +9,6 @@ import { buildAboutDetails } from "../copyDetails";
 import { t } from "../i18n";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
-import PageHeader from "./PageHeader.vue";
 
 /** Shown as text with a copy button: the webview has no permission to open links (capabilities/default.json). */
 const SOURCE_URL = "https://github.com/evocaslab/tgferry";
@@ -34,7 +34,7 @@ onMounted(async () => {
 
 <template>
   <section>
-    <PageHeader :title="header.title" :subtitle="header.subtitle" />
+    <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <ErrorBox v-if="error" :error="error" />
     <p v-else-if="!info" class="muted">{{ t("common.loading") }}</p>
     <template v-else>

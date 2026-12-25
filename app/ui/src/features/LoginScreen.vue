@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, onMounted, ref, watch } from "vue";
 import type { AccountStatus, ApiError, CredentialsInfo } from "../api/generated";
 import {
@@ -17,7 +18,6 @@ import { openGuide } from "../guideLink";
 import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 import ErrorBox from "./ErrorBox.vue";
-import PageHeader from "./PageHeader.vue";
 
 const info = ref<CredentialsInfo | null>(null);
 const status = ref<AccountStatus | null>(null);
@@ -124,7 +124,7 @@ onMounted(refresh);
 
 <template>
   <section>
-    <PageHeader :title="header.title" :subtitle="header.subtitle" />
+    <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <p><button type="button" @click="openGuide('why-two')">{{ t("login.why") }}</button></p>
     <p v-if="loading" class="muted">{{ t("common.loading") }}</p>
     <ErrorBox v-if="error" :error="error" :focus="errorByUser" />

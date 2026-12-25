@@ -76,7 +76,7 @@ header.bar .brand {
   font-weight: 700;
   margin: 8px 0;
 }
-/* The screen's heading (PageHeader.vue), set apart from the content under it. */
+/* The screen's heading (UiPageHeader), set apart from the content under it. */
 .ui-page__header {
   margin-bottom: 1.5rem;
 }

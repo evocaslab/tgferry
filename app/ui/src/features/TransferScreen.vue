@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type {
   ApiError,
@@ -42,7 +43,6 @@ import ChatOverviewCard from "./ChatOverviewCard.vue";
 import ChatPicker from "./ChatPicker.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
-import PageHeader from "./PageHeader.vue";
 import ReadWait from "./ReadWait.vue";
 import { lastChat, rememberChat } from "../lastChats";
 
@@ -548,7 +548,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section>
-    <PageHeader :title="header.title" :subtitle="header.subtitle" />
+    <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <ErrorBox v-if="error" :error="error" :focus="errorByUser" />
     <form class="card" @submit.prevent="start">
       <fieldset class="step">
