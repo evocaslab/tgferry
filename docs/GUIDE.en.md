@@ -68,6 +68,8 @@ again, and switch off any VPN.
   or one over 15 minutes): the transfer goes on, but it is safer to pause it and try again some hours later.
 - A chat does not allow forwarding: the app copies the messages instead, which is slower.
 - The app closed in the middle (or crashed), or you paused: open it again and press Resume (it never starts by itself; copied items are not sent twice). A saved request that cannot be read is kept aside and you start again.
+- An album arrived only in part: the report lists it as failed with the reason "partial". The app does not send it again
+  and never deletes it from the source. Look at the destination and forward what is missing yourself.
 - No chats show in the picker: log in first. A chat you cannot find: type at least 2 letters of its title, or its
   @username or t.me link.
 

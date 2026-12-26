@@ -23,6 +23,9 @@
 //!   plan can skip files that are already there.
 //! - **Forward**: server side, up to 100 ids per call; `CHAT_FORWARDS_RESTRICTED` becomes
 //!   [`TransferError::ForwardRestricted`], which makes the transfer fall back to download and re-send.
+//! - **Sent once**: every forward and send carries the ids the caller chose (`send.rs`); a retry repeats them, and
+//!   Telegram's `RANDOM_ID_DUPLICATE` says that the message arrived earlier. Never tried on a real account; how long
+//!   Telegram remembers an id is not documented.
 //! - **Copy fallback**: the message is fetched again (fresh file reference), downloaded into memory, uploaded and sent
 //!   with its caption and formatting, without the source label. Polls, locations, contacts and dice cannot be copied
 //!   ([`TransferError::Unsupported`]); a GIF or sticker arrives as a plain file.
@@ -42,9 +45,10 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use grammers_client::client::{LoginToken, PasswordToken};
-use grammers_client::media::{Attribute, InputMedia, Media, Uploaded};
-use grammers_client::message::{InputMessage, Message as TgMessage};
+use grammers_client::media::{Attribute, Media, Uploaded};
+use grammers_client::message::Message as TgMessage;
 use grammers_client::peer::{Dialog, Peer};
+use grammers_client::session::Session as _;
 use grammers_client::session::storages::SqliteSession;
 use grammers_client::session::types::{PeerId, PeerRef};
 use grammers_client::tl;
@@ -63,9 +67,10 @@ use crate::overview::{self, ChatCounts, HistoryPage, Peek};
 use crate::pace::Intervals;
 use crate::session_store;
 use crate::telegram_map::{self, DocFacts, MediaClass};
-use crate::traits::{Account, CallResult, FileBytes, TransferError};
+use crate::traits::{Account, CallResult, FileBytes, SendId, TransferError};
 
 mod search;
+mod send;
 
 /// Messages in one history request of the library.
 const HISTORY_PAGE: usize = 100;
@@ -494,6 +499,8 @@ pub struct MtprotoAccount {
     session_file: PathBuf,
     step: LoginStep,
     client: Client,
+    /// The same session the client uses: it knows the access hash of the people seen.
+    session: Arc<SqliteSession>,
     runner: JoinHandle<()>,
     login_token: Option<LoginToken>,
     password_token: Option<PasswordToken>,
@@ -534,15 +541,17 @@ impl MtprotoAccount {
             .enable_all()
             .build()
             .map_err(|e| fatal("async runtime", &e))?;
-        let (client, runner) = runtime.block_on(async {
-            let session = SqliteSession::open(&session_file)
-                .await
-                .map_err(|e| fatal("session", &e))?;
+        let (client, runner, session) = runtime.block_on(async {
+            let session = Arc::new(
+                SqliteSession::open(&session_file)
+                    .await
+                    .map_err(|e| fatal("session", &e))?,
+            );
             let SenderPool { runner, handle, .. } =
-                SenderPool::new(Arc::new(session), credentials.api_id);
+                SenderPool::new(Arc::clone(&session), credentials.api_id);
             let client = Client::new(handle);
             let runner = tokio::spawn(runner.run());
-            Ok::<_, TransferError>((client, runner))
+            Ok::<_, TransferError>((client, runner, session))
         })?;
         let authorized = runtime
             .block_on(client.is_authorized())
@@ -556,6 +565,7 @@ impl MtprotoAccount {
                 LoginStep::NeedPhone
             },
             client,
+            session,
             runner,
             login_token: None,
             password_token: None,
@@ -1112,36 +1122,44 @@ impl Account for MtprotoAccount {
         })
     }
 
-    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
+    fn forward(
+        &mut self,
+        from: ChatId,
+        messages: &[MessageId],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         self.require_login()?;
         let source = self.peer_ref(from)?;
         let destination = self.peer_ref(to)?;
         let client = self.client.clone();
-        let ids = messages.to_vec();
         self.runtime.block_on(async move {
-            for batch in ids.chunks(FORWARD_BATCH) {
-                let sent = client
-                    .forward_messages(destination, batch, source)
-                    .await
-                    .map_err(|e| map_error(&e))?;
-                if sent.iter().all(Option::is_none) {
-                    return Err(TransferError::Transient(
-                        "Telegram forwarded nothing".to_owned(),
-                    ));
-                }
+            let batches = messages
+                .chunks(FORWARD_BATCH)
+                .zip(sends.chunks(FORWARD_BATCH));
+            for (batch, ids) in batches {
+                let request = send::forward_request(source, batch, ids, destination);
+                send::forwarded(client.invoke(&request).await, ids)?;
             }
             Ok(())
         })
     }
 
-    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
-        self.send_copy_watched(message, data, to, &mut |_| ControlFlow::Continue(()))
+    fn send_copy(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+    ) -> CallResult<()> {
+        self.send_copy_watched(message, data, send, to, &mut |_| ControlFlow::Continue(()))
     }
 
     fn send_copy_watched(
         &mut self,
         message: &Message,
         data: Vec<u8>,
+        send: SendId,
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
@@ -1153,76 +1171,74 @@ impl Account for MtprotoAccount {
             .cloned()
             .unwrap_or_default();
         let client = self.client.clone();
+        let session = Arc::clone(&self.session);
         let (kind, size) = (message.kind, data.len());
         self.runtime.block_on(async move {
-            let upload_name = info.name.clone().unwrap_or_else(|| default_name(kind));
-            let build = InputMessage::new()
-                .text(info.text.clone())
-                .fmt_entities(info.entities.clone().unwrap_or_default());
-            let input = match kind {
-                crate::model::ContentKind::Text | crate::model::ContentKind::Link => build,
-                crate::model::ContentKind::PollOrLocation | crate::model::ContentKind::Other => {
-                    return Err(TransferError::Unsupported(format!(
+            let text = text_of(&session, &info).await;
+            match kind {
+                ContentKind::Text | ContentKind::Link => {
+                    let request = send::text_request(text, send, destination);
+                    send::sent(Box::pin(client.invoke(&request)).await)
+                }
+                ContentKind::PollOrLocation | ContentKind::Other => {
+                    Err(TransferError::Unsupported(format!(
                         "a {} cannot be re-sent as a copy",
                         kind.as_str()
-                    )));
+                    )))
                 }
                 _ => {
-                    let uploaded = upload(&client, data, size, upload_name, watch).await?;
-                    if kind == crate::model::ContentKind::Photo {
-                        build.photo(uploaded)
-                    } else {
-                        attributes_of(&info)
-                            .into_iter()
-                            .fold(with_mime(build, &info).document(uploaded), |m, a| {
-                                m.attribute(a)
-                            })
-                    }
+                    let media = upload_as(&client, kind, &info, data, size, watch).await?;
+                    let request = send::media_request(media, text, send, destination);
+                    send::sent(Box::pin(client.invoke(&request)).await)
                 }
-            };
-            Box::pin(client.send_message(destination, input))
-                .await
-                .map(drop)
-                .map_err(|e| map_error(&e))
+            }
         })
     }
 
-    /// One `messages.sendMultiMedia` call (`Client::send_album`): Telegram accepts the group whole or refuses it, so a
-    /// failure leaves nothing at the destination. NOT yet tried on a real account (backlog
+    /// One `messages.sendMultiMedia` call: Telegram accepts the group whole or refuses it, so a refusal leaves nothing
+    /// at the destination. NOT yet tried on a real account (backlog
     /// `B-261121-tg-media-move-albums-and-improvements`): the maintainer checks it with a real album first.
-    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
-        self.send_album_watched(items, to, &mut |_| ControlFlow::Continue(()))
+    fn send_album(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
+        self.send_album_watched(items, sends, to, &mut |_| ControlFlow::Continue(()))
     }
 
     fn send_album_watched(
         &mut self,
         items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         self.require_login()?;
         let destination = self.peer_ref(to)?;
         let client = self.client.clone();
-        let prepared: Vec<(crate::model::ContentKind, CopyInfo, Vec<u8>)> = items
+        let session = Arc::clone(&self.session);
+        let prepared: Vec<(ContentKind, CopyInfo, Vec<u8>, SendId)> = items
             .iter()
-            .map(|(m, data)| {
+            .zip(sends)
+            .map(|((m, data), send)| {
                 let info = self
                     .copy_info
                     .get(&(m.chat, m.id))
                     .cloned()
                     .unwrap_or_default();
-                (m.kind, info, data.clone())
+                (m.kind, info, data.clone(), *send)
             })
             .collect();
         self.runtime.block_on(async move {
-            let mut medias = Vec::with_capacity(prepared.len());
-            for (kind, info, data) in prepared {
+            let mut album = Vec::with_capacity(prepared.len());
+            for (kind, info, data, send) in prepared {
                 if !matches!(
                     kind,
-                    crate::model::ContentKind::Photo
-                        | crate::model::ContentKind::Video
-                        | crate::model::ContentKind::Document
-                        | crate::model::ContentKind::Audio
+                    ContentKind::Photo
+                        | ContentKind::Video
+                        | ContentKind::Document
+                        | ContentKind::Audio
                 ) {
                     return Err(TransferError::Unsupported(format!(
                         "a {} cannot be part of an album",
@@ -1230,29 +1246,79 @@ impl Account for MtprotoAccount {
                     )));
                 }
                 let size = data.len();
-                let name = info.name.clone().unwrap_or_else(|| default_name(kind));
-                let uploaded = upload(&client, data, size, name, watch).await?;
-                let mut media = InputMedia::new()
-                    .caption(info.text.clone())
-                    .fmt_entities(info.entities.clone().unwrap_or_default());
-                media = if kind == crate::model::ContentKind::Photo {
-                    media.photo(uploaded)
-                } else {
-                    if let Some(mime) = &info.mime {
-                        media = media.mime_type(mime);
-                    }
-                    attributes_of(&info)
-                        .into_iter()
-                        .fold(media.document(uploaded), InputMedia::attribute)
-                };
-                medias.push(media);
+                let media = upload_as(&client, kind, &info, data, size, watch).await?;
+                // An album holds only media Telegram already stores: this turns the uploaded parts into one.
+                let stored = client
+                    .upload_media(destination, media)
+                    .await
+                    .map_err(|e| map_error(&e))?
+                    .and_then(|m| m.to_raw_input_media())
+                    .ok_or_else(|| {
+                        TransferError::Transient("Telegram did not store an album item".to_owned())
+                    })?;
+                let text = text_of(&session, &info).await;
+                album.push(send::album_item(stored, text, send));
             }
-            Box::pin(client.send_album(destination, medias))
-                .await
-                .map(drop)
-                .map_err(|e| map_error(&e))
+            let request = send::album_request(album, destination);
+            send::sent(Box::pin(client.invoke(&request)).await)
         })
     }
+}
+
+/// The text and formatting of a copy. A mention by name needs the person's access hash, which the session keeps for
+/// everyone seen so far; for an unknown person it is 0, as the library's own sends do.
+async fn text_of(session: &SqliteSession, info: &CopyInfo) -> send::Text {
+    let mut entities = info.entities.clone().unwrap_or_default();
+    for entity in &mut entities {
+        if let tl::enums::MessageEntity::MentionName(mention) = entity {
+            let known = match PeerId::user(mention.user_id) {
+                Some(id) => session.peer_ref(id).await.ok().flatten(),
+                None => None,
+            };
+            let user = known.map_or_else(
+                || {
+                    tl::types::InputUser {
+                        user_id: mention.user_id,
+                        access_hash: 0,
+                    }
+                    .into()
+                },
+                tl::enums::InputUser::from,
+            );
+            *entity = tl::types::InputMessageEntityMentionName {
+                offset: mention.offset,
+                length: mention.length,
+                user_id: user,
+            }
+            .into();
+        }
+    }
+    send::Text {
+        text: info.text.clone(),
+        entities: (!entities.is_empty()).then_some(entities),
+    }
+}
+
+/// Upload one file and describe it as the kind of media the original was.
+#[expect(
+    clippy::future_not_send,
+    reason = "driven by `block_on` on the calling thread; the watcher is not shared"
+)]
+async fn upload_as(
+    client: &Client,
+    kind: ContentKind,
+    info: &CopyInfo,
+    data: Vec<u8>,
+    size: usize,
+    watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+) -> CallResult<tl::enums::InputMedia> {
+    let name = info.name.clone().unwrap_or_else(|| default_name(kind));
+    let uploaded = upload(client, data, size, name.clone(), watch).await?;
+    Ok(if kind == ContentKind::Photo {
+        send::photo(uploaded)
+    } else {
+        send::document(uploaded, name, info.mime.clone(), attributes_of(info))
+    })
 }
 
 /// Upload one file without sending it. A `watch` that breaks, on the way or after the last byte, ends it with
@@ -1332,14 +1398,6 @@ impl tokio::io::AsyncRead for Counted<'_> {
     }
 }
 
-/// The mime type; it must be set before the media.
-fn with_mime(mut input: InputMessage, info: &CopyInfo) -> InputMessage {
-    if let Some(mime) = &info.mime {
-        input = input.mime_type(mime);
-    }
-    input
-}
-
 /// A file name for an upload whose message had none.
 fn default_name(kind: crate::model::ContentKind) -> String {
     use crate::model::ContentKind as K;
@@ -1354,7 +1412,7 @@ fn default_name(kind: crate::model::ContentKind) -> String {
     .to_owned()
 }
 
-/// The video and audio attributes a re-sent document repeats; applied after the media is set.
+/// The video and audio attributes a re-sent document repeats.
 fn attributes_of(info: &CopyInfo) -> Vec<Attribute> {
     let mut all = Vec::new();
     if let Some((duration, w, h)) = info.video {

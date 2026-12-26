@@ -15,7 +15,7 @@ use crate::model::{
     is_member,
 };
 use crate::overview::{ChatCounts, HistoryPage};
-use crate::traits::{Account, CallResult, FileBytes, TransferError, page_of};
+use crate::traits::{Account, CallResult, FileBytes, SendId, TransferError, page_of};
 use crate::transfer::Control;
 
 /// A fake login: any phone with 5 or more characters; code `00000` is wrong, code `22222` asks for the 2FA password,
@@ -162,6 +162,14 @@ pub struct FakeAccount {
     pub report_bytes: bool,
     /// Ask this control to stop while a single copy's send is running: the user presses when it is too late.
     pub press_in_send: Option<Arc<Control>>,
+    /// Accept this many of the next sends but lose the answer: the caller sees a temporary failure.
+    pub lost_replies: usize,
+    /// After a lost answer the connection is gone for this many calls.
+    pub offline_after_loss: u32,
+    /// The next forward of several messages delivers this many fewer (the last ones), then this is 0 again.
+    pub drop_from_forwards: usize,
+    /// The send ids seen so far: a repeated one delivers nothing, as on Telegram.
+    pub seen: BTreeSet<SendId>,
     /// Sends the account accepted.
     pub sent: Vec<Sent>,
     /// Chats whose forward is refused (as `restrict saving content` does).
@@ -379,6 +387,26 @@ impl FakeAccount {
         }
         self.script.pop_front().map_or(Ok(()), Err)
     }
+
+    /// Remember `sends`; whether any of them was seen before.
+    fn repeated(&mut self, sends: &[SendId]) -> bool {
+        let before = self.seen.len();
+        self.seen.extend(sends);
+        self.seen.len() < before + sends.len()
+    }
+
+    /// The answer to a send that was accepted.
+    fn answer(&mut self) -> CallResult<()> {
+        if self.lost_replies == 0 {
+            return Ok(());
+        }
+        self.lost_replies -= 1;
+        let lost = || TransferError::Transient("the answer was lost".to_owned());
+        for _ in 0..self.offline_after_loss {
+            self.script.push_back(lost());
+        }
+        Err(lost())
+    }
 }
 
 impl Account for FakeAccount {
@@ -525,18 +553,20 @@ impl Account for FakeAccount {
         &mut self,
         message: &Message,
         data: Vec<u8>,
+        send: SendId,
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         if self.report_bytes {
             tell_halves(true, message.size, watch)?;
         }
-        self.send_copy(message, data, to)
+        self.send_copy(message, data, send, to)
     }
 
     fn send_album_watched(
         &mut self,
         items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
@@ -545,10 +575,16 @@ impl Account for FakeAccount {
                 tell_halves(true, message.size, watch)?;
             }
         }
-        self.send_album(items, to)
+        self.send_album(items, sends, to)
     }
 
-    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
+    fn forward(
+        &mut self,
+        from: ChatId,
+        messages: &[MessageId],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         self.scripted()?;
         if messages.iter().any(|m| self.unforwardable.contains(m)) {
             return Err(TransferError::Unsupported("poll".into()));
@@ -556,11 +592,28 @@ impl Account for FakeAccount {
         if self.forward_refused.contains(&from) {
             return Err(TransferError::ForwardRestricted);
         }
+        if self.repeated(sends) {
+            return if sends.len() == 1 {
+                Ok(())
+            } else {
+                Err(TransferError::Partial("sent before".to_owned()))
+            };
+        }
+        let missing = if messages.len() > 1 {
+            std::mem::take(&mut self.drop_from_forwards)
+        } else {
+            0
+        };
+        let arrived = messages.len().saturating_sub(missing);
         self.sent.push(Sent::Forwarded {
             from,
-            messages: messages.to_vec(),
+            messages: messages.iter().take(arrived).copied().collect(),
             to,
         });
+        self.answer()?;
+        if missing > 0 {
+            return Err(TransferError::Partial(format!("{missing} missing")));
+        }
         Ok(())
     }
 
@@ -581,10 +634,19 @@ impl Account for FakeAccount {
         Ok(())
     }
 
-    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
+    fn send_copy(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+    ) -> CallResult<()> {
         self.scripted()?;
         if let Some(control) = &self.press_in_send {
             control.request_stop();
+        }
+        if self.repeated(&[send]) {
+            return Ok(());
         }
         self.sent.push(Sent::Copied {
             chat: message.chat,
@@ -592,16 +654,24 @@ impl Account for FakeAccount {
             len: data.len(),
             to,
         });
-        Ok(())
+        self.answer()
     }
 
-    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
+    fn send_album(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         self.scripted()?;
         if items.len() < 2 || items.len() > ALBUM_MAX {
             return Err(TransferError::Unsupported(format!(
                 "an album holds 2 to {ALBUM_MAX} items, not {}",
                 items.len()
             )));
+        }
+        if self.repeated(sends) {
+            return Ok(());
         }
         self.sent.push(Sent::Album {
             to,
@@ -615,7 +685,7 @@ impl Account for FakeAccount {
                 })
                 .collect(),
         });
-        Ok(())
+        self.answer()
     }
 }
 

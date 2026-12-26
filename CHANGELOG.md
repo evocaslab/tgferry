@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A message that arrived but whose answer was lost on the way (a dropped connection, a crash) is not sent a second time:
+  every attempt and every resumed run uses the same send id, which Telegram does not deliver twice.
+- An album that Telegram forwarded only in part is no longer counted as moved. It is listed as failed with the reason
+  `partial`, is never offered for deletion and is not sent again by itself.
+
 ## [0.2.60] - 2026-12-25
 
 ### Changed

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::chunk::{MessagePage, Query};
 use crate::model::{ChatId, ChatInfo, ContentFilter, ContentStats, Message, MessageId};
 use crate::overview::{ChatCounts, HistoryPage, Peek};
-use crate::traits::{Account, CallResult, FileBytes, TransferError};
+use crate::traits::{Account, CallResult, FileBytes, SendId, TransferError};
 
 /// Successes in a row after which an interval shrinks by a fifth.
 pub const CALM: u32 = 20;
@@ -258,21 +258,38 @@ impl<C: Clock> Account for Paced<'_, C> {
         self.inner.download(message)
     }
 
-    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
+    fn forward(
+        &mut self,
+        from: ChatId,
+        messages: &[MessageId],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
-            self.inner.forward(from, messages, to)
+            self.inner.forward(from, messages, sends, to)
         })
     }
 
-    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
+    fn send_copy(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+    ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
-            self.inner.send_copy(message, data, to)
+            self.inner.send_copy(message, data, send, to)
         })
     }
 
-    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
+    fn send_album(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
-            self.inner.send_album(items, to)
+            self.inner.send_album(items, sends, to)
         })
     }
 
@@ -288,22 +305,24 @@ impl<C: Clock> Account for Paced<'_, C> {
         &mut self,
         message: &Message,
         data: Vec<u8>,
+        send: SendId,
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
-            self.inner.send_copy_watched(message, data, to, watch)
+            self.inner.send_copy_watched(message, data, send, to, watch)
         })
     }
 
     fn send_album_watched(
         &mut self,
         items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         paced(&mut self.send, &mut self.clock, || {
-            self.inner.send_album_watched(items, to, watch)
+            self.inner.send_album_watched(items, sends, to, watch)
         })
     }
 }
@@ -335,8 +354,8 @@ mod tests {
         let mut account = FakeAccount::demo();
         let mut clock = Manual::default();
         let mut paced = Paced::with_clock(&mut account, Intervals::default(), &mut clock);
-        for _ in 0..3 {
-            paced.forward(1, &[1], 5).expect("forward");
+        for send in 0..3 {
+            paced.forward(1, &[1], &[send], 5).expect("forward");
         }
         for _ in 0..2 {
             paced.history_page(1, None, 100).expect("page");

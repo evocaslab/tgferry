@@ -221,8 +221,9 @@ fn a_wait_stopped_by_the_user_saves_first_calls_nothing_more_and_loses_nothing()
     )
     .expect("run");
     assert_eq!((out, p.done), (Outcome::FloodWait { seconds: 3600 }, 2));
-    // The first save is the one before the wait: both moved items were on disk while it ran.
-    assert_eq!(store.held.first(), Some(&2));
+    // The first save holds the new send key; the second is the one before the wait: both moved items were on disk
+    // while it ran.
+    assert_eq!(store.held.get(..2), Some(&[0, 2][..]));
     assert_eq!(a.sent.len(), 2);
 
     let (out, p) = run(
@@ -623,4 +624,103 @@ fn a_stop_in_an_album_sends_none_of_it_and_a_resume_sends_it_whole() {
     let ids = copied_ids(&a);
     let unique: std::collections::BTreeSet<_> = ids.iter().collect();
     assert_eq!((ids.len(), unique.len()), (16, 16));
+}
+
+#[test]
+fn a_send_whose_answer_was_lost_is_not_sent_again_by_the_retry() {
+    for chat in [OPEN, PROTECTED] {
+        let mut a = account();
+        let plan = plan_of(&a, chat, &ContentFilter::all());
+        a.lost_replies = 1;
+        let (out, p) = go(&mut a, &plan, &mut MemoryStore::default()).expect("run");
+        assert_eq!((out, p.failed), (Outcome::Finished, 0));
+        let moved: Vec<i32> = a.messages[&chat].iter().map(|m| m.id).collect();
+        assert_eq!(copied_ids(&a), moved);
+    }
+}
+
+#[test]
+fn a_copied_album_whose_answer_was_lost_is_not_sent_again() {
+    let (mut a, id) = album_account(true);
+    let mut plan = plan_of(&a, id, &ContentFilter::all());
+    plan.entries.remove(0);
+    a.lost_replies = 1;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((p.done, p.failed), (3, 0));
+    assert_eq!(copied_ids(&a), (2..=16).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_next_run_knows_a_send_whose_answer_never_came() {
+    let mut a = account();
+    let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    let mut failing = plan.clone();
+    failing.entries.truncate(1);
+    // Accepted at the first try, no answer, and no connection for the rest of the attempts.
+    a.lost_replies = 1;
+    a.offline_after_loss = Policy::default().max_attempts - 1;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &failing, &mut store).expect("run");
+    assert_eq!((p.done, p.failed), (0, 1));
+    assert_eq!(copied_ids(&a), vec![1]);
+
+    let (_, p) = go(&mut a, &plan, &mut store).expect("resume");
+    assert_eq!((p.done, p.failed), (2, 0));
+    assert_eq!(copied_ids(&a), vec![1, 2]);
+}
+
+#[test]
+fn an_album_forwarded_in_part_is_failed_never_moved_never_deletable_and_not_sent_again() {
+    let (mut a, id) = album_account(false);
+    let mut plan = plan_of(&a, id, &ContentFilter::all());
+    plan.entries.truncate(2);
+    plan.entries.remove(0);
+    a.drop_from_forwards = 1;
+    let mut store = MemoryStore::default();
+    let (out, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((out, p.done, p.failed), (Outcome::Finished, 0, 1));
+    assert_eq!(p.last_failure, Some((2, "partial")));
+    assert_eq!(copied_ids(&a), vec![2, 3, 4]);
+    let listed: Vec<_> = store
+        .state
+        .failed
+        .iter()
+        .map(|f| (f.message, f.reason.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            (2, "partial"),
+            (3, "partial"),
+            (4, "partial"),
+            (5, "partial")
+        ]
+    );
+    let deletable = |state: &crate::resume::State, a: &FakeAccount| {
+        crate::cleanup::deletable(id, &a.messages[&id], &ContentFilter::all(), state)
+    };
+    assert_eq!(deletable(&store.state, &a), Vec::<i32>::new());
+
+    // The next run sends none of it again and still counts it as failed, listed once.
+    let (_, p) = go(&mut a, &plan, &mut store).expect("again");
+    assert_eq!((p.done, p.failed), (0, 1));
+    assert_eq!(a.sent.len(), 1);
+    assert_eq!(store.state.failed.len(), 4);
+    assert_eq!(deletable(&store.state, &a), Vec::<i32>::new());
+}
+
+#[test]
+fn a_forwarded_album_whose_answer_was_lost_is_left_to_the_user() {
+    // Telegram says only that it saw these ids before, not how many messages arrived.
+    let (mut a, id) = album_account(false);
+    let mut plan = plan_of(&a, id, &ContentFilter::all());
+    plan.entries.truncate(2);
+    plan.entries.remove(0);
+    a.lost_replies = 1;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((p.done, p.failed), (0, 1));
+    assert_eq!(a.sent.len(), 1);
+    assert!(store.state.done.is_empty());
 }

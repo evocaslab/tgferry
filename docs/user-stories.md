@@ -127,6 +127,10 @@ accept:
     test: a_flood_wait_too_long_pauses_with_the_state_saved
   - gwt: Given a file already at the destination under the same unique id, when I plan, then it is skipped (core/src/present.rs).
     test: the_same_unique_id_is_present_whatever_the_name
+  - gwt: Given a send that arrived but whose answer was lost, when the run tries again, then it is not sent twice (core/src/transfer.rs).
+    test: a_send_whose_answer_was_lost_is_not_sent_again_by_the_retry
+  - gwt: Given an album that arrived only in part, when the run ends, then it is failed, not deletable and not sent again.
+    test: an_album_forwarded_in_part_is_failed_never_moved_never_deletable_and_not_sent_again
 ```
 
 ## US-7: copy out of a protected chat

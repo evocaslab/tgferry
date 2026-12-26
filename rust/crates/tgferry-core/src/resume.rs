@@ -1,7 +1,9 @@
-//! Resume state: what is already copied, so a stop (or a crash) loses nothing and nothing is sent twice.
+//! Resume state: what is already copied, so a stop (or a crash) loses nothing, and the key of the send ids, so a
+//! message sent again after a lost answer (or a crash before the save) carries the id Telegram has already seen.
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +11,32 @@ use serde::{Deserialize, Serialize};
 
 use crate::dedupe::Dedupe;
 use crate::model::{ChatId, MessageId};
+use crate::traits::SendId;
+
+/// The reason of a message whose album arrived only in part: no later run sends it again by itself.
+pub const PARTIAL: &str = "partial";
+
+/// A fresh key for [`send_id`], random per transfer: a new transfer of the same messages is a new send.
+#[must_use]
+pub fn new_send_key() -> u64 {
+    // The standard library seeds this hasher from the system's randomness.
+    RandomState::new().build_hasher().finish()
+}
+
+/// The id message `message` of `chat` is sent with in the transfer that holds `key`: the same one in every retry and
+/// every resumed run. The mixing is `SplitMix64`, written out because the ids must not change with a release.
+#[must_use]
+pub const fn send_id(key: u64, chat: ChatId, message: MessageId) -> SendId {
+    const fn mix(value: u64) -> u64 {
+        let mut z = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    let in_chat = mix(key ^ chat.cast_unsigned());
+    // One mix is a bijection, so two messages of a chat never share an id.
+    mix(in_chat ^ message.cast_unsigned() as u64).cast_signed()
+}
 
 /// One item that could not be copied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,7 +45,7 @@ pub struct Failure {
     pub chat: ChatId,
     /// Message id.
     pub message: MessageId,
-    /// Short machine reason (`expired`, `transient`, `fatal`).
+    /// Short machine reason (`expired`, `transient`, `unsupported`, [`PARTIAL`]).
     pub reason: String,
 }
 
@@ -38,6 +66,9 @@ pub struct State {
     /// Where a chunked copy of a big chat stopped (see [`crate::chunk`]); older state files have none.
     #[serde(default)]
     pub cursor: Option<crate::chunk::Cursor>,
+    /// The key of this transfer's send ids ([`send_id`]), made by the first run; older state files have none.
+    #[serde(default)]
+    pub send_key: Option<u64>,
 }
 
 /// Where the state lives.
@@ -178,6 +209,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn send_ids_repeat_for_a_message_and_differ_between_messages_chats_and_transfers() {
+        assert_eq!(send_id(7, 1, 10), send_id(7, 1, 10));
+        let mut all = BTreeSet::new();
+        for key in [0, 7, u64::MAX] {
+            for chat in [-1_001_234_567_890, 1, 2] {
+                all.extend((1..=100).map(|message| send_id(key, chat, message)));
+            }
+        }
+        assert_eq!(all.len(), 900);
+        assert_ne!(new_send_key(), new_send_key());
+    }
+
+    #[test]
     fn a_missing_file_is_an_empty_state() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = FileStore::new(dir.path().join("none.json"));
@@ -190,6 +234,8 @@ mod tests {
         let mut store = FileStore::new(dir.path().join("sub/state.json"));
         let mut state = State {
             destination: Some(42),
+            // Above what a signed or a floating point number holds exactly.
+            send_key: Some(u64::MAX - 1),
             ..State::default()
         };
         state.done.insert((1, 10));
