@@ -230,6 +230,16 @@ fn count_moved(entry: &PlanEntry, progress: &mut Progress) {
     progress.bytes_done += entry.bytes();
 }
 
+/// Count one unit of the plan that this run moved, and how.
+fn count_sent(entry: &PlanEntry, used: Method, progress: &mut Progress) {
+    count_moved(entry, progress);
+    progress.bytes_run += entry.bytes();
+    match used {
+        Method::Forward => progress.forwarded += 1,
+        Method::Reupload => progress.reuploaded += 1,
+    }
+}
+
 /// The key of this transfer's send ids. A new one is saved before the first send: a run after a crash must give a
 /// message the id it had.
 fn send_key_of(state: &mut State, store: &mut dyn ResumeStore) -> Result<u64, StoreError> {
@@ -335,12 +345,7 @@ pub fn run(
                     state.done.insert((m.chat, m.id));
                     state.copied.insert(&m.unique_id);
                 }
-                count_moved(entry, &mut progress);
-                progress.bytes_run += entry.bytes();
-                match used {
-                    Method::Forward => progress.forwarded += 1,
-                    Method::Reupload => progress.reuploaded += 1,
-                }
+                count_sent(entry, used, &mut progress);
             }
             Err(TransferError::FloodWait { seconds }) => {
                 store.save(&state)?;
