@@ -12,42 +12,41 @@ Status: experimental (0.x releases; see [Current state](#current-state)).
 - **How.** Download the archive for your system ([Portable download](#portable-download)), check its `.sha256`,
   unpack and run.
 
-A project of `evocaslab`, formerly named `tg-media-move`.
-
 tgferry is an independent tool that uses the Telegram API with your own `api_id`; it is not made, endorsed or
-supported by Telegram. Brand: [docs/brand.md](docs/brand.md).
+supported by Telegram.
+
+Step by step, for the person who runs it: [guide in English](docs/GUIDE.en.md), [guide in Ukrainian](docs/GUIDE.md).
 
 ## Current state
 
-A working skeleton. The window, the CLI, the transfer logic (dedupe, backoff, pause and resume, resume from a
-state file) and the tests run on a **fake account** (demo mode). The real Telegram (MTProto, `grammers`) client is written
-behind the cargo feature `mtproto` (off by default in a plain cargo build; the release archives are built with it);
-the steps for a first run on your own account are in [First real run](#first-real-run-the-account-owner-command-line-linux-or-windows).
-The window uses it when built with `--features mtproto`
-(login screen with "stay logged in" and log out, a three-step Transfer screen: the source chat, then the destination,
-each picked from the recent chats or by a server search (title, `@username`, `t.me` link or id; debounced, at least 2
-characters, cached, so the app never lists every dialog), then what to move with a dry-run preview, progress with speed and time left, and an optional delete of the moved messages with an explicit
-confirmation that carries the count, off by default); the maintainer's first real-account run worked (R-2611211521-dce3), so the "not checked" banner is gone. Backlog: HQ `B-261118-telegram-media-transfer-rust`.
+- The released window works with a real account: log in, pick the source and the destination chat, choose the types,
+  read the dry-run preview, start. It can delete the moved messages from the source afterwards; that is off by default
+  and asks you to confirm the count.
+- The release archives hold the window only. The command line, `tgferry-cli`, needs a build from source.
+- A plain cargo build has no Telegram client and runs on a pretend account (demo mode). The real client is behind the
+  cargo feature `mtproto`.
 
-Guides for the person who runs it: [docs/GUIDE.md](docs/GUIDE.md) (Ukrainian), [docs/GUIDE.en.md](docs/GUIDE.en.md).
-What changed in each release: [CHANGELOG.md](CHANGELOG.md).
-Why the name and the design choices: [decision records](docs/decisions/). Reporting a vulnerability and what the app
-keeps on your computer: [SECURITY.md](SECURITY.md).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md). Why the name: [decision records](docs/decisions/). What the
+app keeps on your computer and how to report a vulnerability: [SECURITY.md](SECURITY.md). Brand:
+[docs/brand.md](docs/brand.md).
 
 ## Portable download
 
-No installer: download the archive for your system, check the `.sha256`, unpack, run.
+No installer: download the archive for your system from the
+[latest release](https://github.com/evocaslab/tgferry/releases/latest), check the `.sha256`, unpack, run.
 
 - Windows: `tgferry-<version>-windows-x86_64.zip`, run `tgferry.exe`. Needs the Microsoft WebView2 runtime
   (part of Windows 11 and of current Windows 10 updates; otherwise install the "Evergreen Bootstrapper" from Microsoft).
 - Linux: `tgferry-<version>-linux-x86_64.tar.gz`, run `./tgferry`. Needs WebKitGTK 4.1
   (`libwebkit2gtk-4.1-0`, in current Ubuntu and Debian).
 - The builds are **unsigned**: Windows SmartScreen shows "Windows protected your PC" on the first start; choose
-  "More info", then "Run anyway". Check the `.sha256` first, and on a public release the build provenance:
+  "More info", then "Run anyway". Check the `.sha256` first, and the build provenance:
   `gh attestation verify <archive> --repo evocaslab/tgferry`. A new unsigned exe can also be flagged by an antivirus
   (ESET did, 2026-11-29) until it has a reputation; the Linux archive is the alternative meanwhile.
 
-Build them yourself: `just app-install && just app-bundle` (native, needs `cargo tauri` and, on Linux, the Tauri system
+## Builds and releases (for developers)
+
+Build the archives yourself: `just app-install && just app-bundle` (native, needs `cargo tauri` and, on Linux, the Tauri system
 libraries) or `just app-bundle-docker` (Linux archive built from `docker/Dockerfile.bundle`, no sudo, only Docker with BuildKit; layers and cargo caches are reused, so a source-only rebuild is fast). The result is in
 `dist/`. The GitHub Actions workflow `app` runs the gate on every change and builds the Linux archive on pushes to
 `main`, on GitHub-hosted runners (a private copy uses the self-hosted runner named by the repository variable `RUNNER`
@@ -59,8 +58,7 @@ Releases are automatic: after a green push to `main` that changed the app (`rust
 the bundle script) since the last `v*` tag, the job `auto-release` bumps the patch version and the CHANGELOG
 (`just app-release-bump`), pushes the commit "Release X.Y.Z" and the tag `vX.Y.Z`, and starts the workflow on that
 tag, which publishes the release: each archive with its `.sha256`, notes from the CHANGELOG, and a build provenance
-attestation (`gh attestation verify <archive> --repo evocaslab/tgferry`) once the repository is public
-(GitHub offers attestations on private repositories only with Enterprise Cloud). A minor or major release: run
+attestation. A minor or major release: run
 `just app-release-bump --minor`, commit "Release X.Y.Z", tag `vX.Y.Z` and push both by hand. After an automatic
 release, `main` on GitHub is one commit ahead: pull before the next change.
 
@@ -69,7 +67,9 @@ Remote download (Linux, no tag needed): every push to `main` keeps the Linux arc
 Linux archive of the latest successful `main` run, checks the `.sha256` and unpacks it into `dist/`; `just app-fetch-linux
 --tag vX.Y.Z` takes a release instead, `--run ID` a specific run.
 
-## Quick start
+## Quick start from a clone (demo account)
+
+Nothing here touches Telegram. You need `just` and Rust; the window and the checks need more ([Needs](#needs)).
 
 ```bash
 just q-check                 # the whole gate (fmt, clippy, tests, UI checks)
