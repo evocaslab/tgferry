@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.63] - 2026-12-27
+
 ### Fixed
 
 - At 200 % text on a narrow phone, the transfer screen no longer scrolls sideways.
