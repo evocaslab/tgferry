@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.62] - 2026-12-27
+
+### Changed
+
+- refactor: write kept files through the shared atomic write (1d586f6)
+
 ## [0.2.61] - 2026-12-27
 
 ### Changed
