@@ -22,6 +22,7 @@ mtproto = ["dep:grammers-client", "dep:grammers-session", "dep:tokio"]
 directories.workspace = true
 grammers-client = { version = "0.12", optional = true }
 grammers-session = { version = "0.12", optional = true }
+keel.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"], optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true

@@ -109,12 +109,7 @@ impl WaitLog {
         let Some(path) = &self.path else { return };
         let written = serde_json::to_vec(&self.waits)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| {
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                std::fs::write(path, bytes)
-            });
+            .and_then(|bytes| crate::files::replace(path, &bytes));
         if let Err(e) = written {
             tracing::warn!(error = %e, "the list of recent waits could not be saved");
         }

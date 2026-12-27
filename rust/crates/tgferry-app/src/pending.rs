@@ -1,7 +1,7 @@
 //! A transfer that waits for Telegram or was interrupted, kept on disk so closing the app does not lose it. It holds
 //! chat ids, the filters of the request and counters; no message text and nothing secret.
 
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -38,24 +38,14 @@ struct Envelope<'a> {
     pending: &'a Pending,
 }
 
-/// Write it (through a temporary file, synced before the rename, so a crash or a power cut leaves the old one or
-/// the new one).
+/// Write it, replacing the file whole, so a crash or a power cut leaves the old one or the new one.
 pub fn save(path: &Path, pending: &Pending) {
     let written = serde_json::to_vec(&Envelope {
         version: FORMAT,
         pending,
     })
     .map_err(std::io::Error::other)
-    .and_then(|bytes| {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let part = path.with_extension("part");
-        let mut file = std::fs::File::create(&part)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&part, path)
-    });
+    .and_then(|bytes| tgferry_core::files::replace(path, &bytes));
     if let Err(e) = written {
         tracing::warn!(error = %e, "the waiting transfer could not be saved");
     }

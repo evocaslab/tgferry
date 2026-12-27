@@ -8,6 +8,8 @@ versioning: [SemVer](https://semver.org/).
 ### Changed
 
 - Shared UI kit 0.82.0 (was 0.79.0), with the kit's latest accessibility and layout fixes.
+- Settings, keys, reports and transfer state are now saved by replacing the whole file, so a crash or a power cut cannot
+  leave one half-written. A `config.yaml` that is a symbolic link is replaced by a regular file on the next save.
 
 ## [0.2.60] - 2026-12-25
 

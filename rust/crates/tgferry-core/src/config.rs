@@ -100,7 +100,7 @@ pub fn load_config(path: &Path) -> Result<Config, ConfigError> {
 
 /// Save `config.yaml` (only when the user saves).
 pub fn save_config(path: &Path, config: &Config) -> Result<(), ConfigError> {
-    write(path, config)
+    write(path, config, crate::files::replace)
 }
 
 /// Load `credentials.yaml`; `None` when the user has not entered them yet.
@@ -115,26 +115,29 @@ pub fn save_credentials(path: &Path, credentials: &Credentials) -> Result<(), Co
         path: path.to_path_buf(),
         source,
     })?;
-    write(path, credentials)?;
+    // The file that replaces it is created private too.
+    write(path, credentials, |path, bytes| {
+        keel::fs::atomic_write(path, bytes, keel::fs::Mode::private())
+    })?;
     private(path).map_err(|source| ConfigError::Io {
         path: path.to_path_buf(),
         source,
     })
 }
 
-fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), ConfigError> {
-    let io = |source| ConfigError::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(io)?;
-    }
+fn write<T: Serialize>(
+    path: &Path,
+    value: &T,
+    replace: fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<(), ConfigError> {
     let text = serde_saphyr::to_string(value).map_err(|e| ConfigError::Yaml {
         path: path.to_path_buf(),
         message: e.to_string(),
     })?;
-    fs::write(path, text).map_err(io)
+    replace(path, text.as_bytes()).map_err(|source| ConfigError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 #[cfg(test)]

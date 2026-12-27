@@ -13,6 +13,7 @@ pub mod cleanup;
 pub mod config;
 pub mod dedupe;
 pub mod fake;
+pub mod files;
 pub mod logging;
 pub mod login;
 pub mod model;
