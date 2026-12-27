@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.61] - 2026-12-27
+
 ### Changed
 
 - Shared UI kit 0.82.0 (was 0.79.0), with the kit's latest accessibility and layout fixes.
