@@ -483,6 +483,8 @@ label.check {
   gap: 8px;
   min-height: 32px;
   color: var(--fg);
+  /* The label's text is a flex item, as wide as its longest word: at large text on a narrow phone it must break. */
+  overflow-wrap: anywhere;
 }
 input[type="checkbox"] {
   /* flex: none keeps the box 18 px when a long label wraps beside it (large text squeezed it to nothing). */
