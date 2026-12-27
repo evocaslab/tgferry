@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { copyText } from "@evocaslab/ui/activity";
 import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import type { ApiError } from "../api/generated";
 import { guide, toApiError } from "../api/queries";
-import { COPIED_MS, copyText } from "../clipboard";
 import { guideTarget } from "../guideLink";
 import { lang, t } from "../i18n";
 import { renderMarkdown } from "../markdown";
@@ -45,6 +45,7 @@ async function showTarget(): Promise<void> {
 // The copy buttons next to every `code` value (the app title, short name and so on that the Telegram form asks for):
 // one click handler for the whole article; the button shows "Copied" for a moment and a live region says it.
 const status = ref("");
+const COPIED_MS = 1500;
 // A failed copy is also shown: an icon button has no room to say so.
 const failed = ref(false);
 
