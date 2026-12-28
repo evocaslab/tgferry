@@ -2,28 +2,22 @@
 
 Which local pieces have a twin in a shared library, and why the rest stay local. Shared sources:
 [`@evocaslab/ui`](https://github.com/evocaslab/ui) (this app takes only its Vuetify-free `activity` entry) and the
-Rust crate [`keel`](https://github.com/evocaslab/keel). Surveyed against `@evocaslab/ui` v0.65.0 and `keel` v0.5.1.
+Rust crate [`keel`](https://github.com/evocaslab/keel) (`evocaslab-keel` on crates.io). Surveyed against
+`@evocaslab/ui` v0.82.0 and `keel` v0.6.1.
 
-Already shared: the status bar, the activity log and its store (`UiStatusBar`, `UiActivityLog`, `createActivityLog`).
+Already shared: the status bar, the activity log and its store (`UiStatusBar`, `UiActivityLog`, `createActivityLog`),
+the About panel (`UiAboutPanel`), the page header (`UiPageHeader`), copying (`copyText`, `UiCopyButton`) and atomic
+file writes (`keel::fs::atomic_write`, through `tgferry_core::files`).
 
-## To replace
-
-| Local piece | Size, used by | Shared twin | What is missing first |
-| --- | --- | --- | --- |
-| `app/ui/src/clipboard.ts` | 35 lines; `CopyButton`, `GuideScreen` | `copyText` | the shared fallback does not give focus back to the control |
-| `app/ui/src/features/CopyButton.vue` | 51 lines; About, chat picker, transfer, error box | `UiCopyButton` | a visible label, a value built on click, a visible failure text |
-| temp file and rename in `resume.rs`, `report.rs`; plain write in `config.rs` | 3 places | `keel::fs::atomic_write` | the dependency rule (below) |
-| `redacted_debug!` in `dto.rs` | 3 types | `keel::config::Secret` | the dependency rule (below) |
-| `SystemTime::now()` in `app.rs`, `activity.rs`, CLI `main.rs` | 3 places | `keel::clock::Clock` | the dependency rule (below) |
-
-The dependency rule: [AGENTS.md](../AGENTS.md) allows crates from crates.io only. `keel` is delivered by git tag, and
-a crate with a git dependency cannot be published to crates.io. The `keel` rows wait for a `keel` release there or for
-a change of that rule.
+Nothing is left to replace.
 
 ## Stays local
 
 | Local piece | Reason |
 | --- | --- |
+| `features/CopyButton.vue` | a thin wrapper that gives `UiCopyButton` this app's texts |
+| `redacted_debug!` in `dto.rs` | `keel::config::Secret` has no serde or TypeScript support, which these DTOs need |
+| `SystemTime::now()` in `app.rs`, `activity.rs` and the CLI | plain timestamps; no test sets the time there |
 | `copyDetails.ts` | hides phone numbers, api hashes and login codes, which the shared `redactSecrets` does not cover |
 | `features/AboutScreen.vue` | shows `UiAboutPanel` and adds the app folders, licence, source and disclaimer |
 | `features/ErrorBox.vue` | an inline error with focus control; the shared ones are a snackbar and a full page |

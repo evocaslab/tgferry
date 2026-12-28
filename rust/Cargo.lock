@@ -512,8 +512,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "evocaslab-keel"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfedafa21d2fe006e77b61c9d88c17c66686a8190d800c7f2dda2bf193e4f0b4"
+dependencies = [
+ "time",
+]
+
+[[package]]
 name = "evocaslab-tgferry-cli"
-version = "0.2.60"
+version = "0.2.63"
 dependencies = [
  "clap",
  "ctrlc",
@@ -527,9 +536,10 @@ dependencies = [
 
 [[package]]
 name = "evocaslab-tgferry-core"
-version = "0.2.60"
+version = "0.2.63"
 dependencies = [
  "directories",
+ "evocaslab-keel",
  "grammers-client",
  "grammers-session",
  "serde",
@@ -1788,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "tgferry-app"
-version = "0.2.60"
+version = "0.2.63"
 dependencies = [
  "evocaslab-tgferry-core",
  "serde",

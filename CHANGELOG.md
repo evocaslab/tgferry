@@ -12,6 +12,26 @@ versioning: [SemVer](https://semver.org/).
 - An album that Telegram forwarded only in part is no longer counted as moved. It is listed as failed with the reason
   `partial`, is never offered for deletion and is not sent again by itself.
 
+## [0.2.63] - 2026-12-27
+
+### Fixed
+
+- At 200 % text on a narrow phone, the transfer screen no longer scrolls sideways.
+
+## [0.2.62] - 2026-12-27
+
+### Changed
+
+- refactor: write kept files through the shared atomic write (1d586f6)
+
+## [0.2.61] - 2026-12-27
+
+### Changed
+
+- Shared UI kit 0.82.0 (was 0.79.0), with the kit's latest accessibility and layout fixes.
+- Settings, keys, reports and transfer state are now saved by replacing the whole file, so a crash or a power cut cannot
+  leave one half-written. A `config.yaml` that is a symbolic link is replaced by a regular file on the next save.
+
 ## [0.2.60] - 2026-12-25
 
 ### Changed

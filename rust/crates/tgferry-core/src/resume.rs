@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -108,7 +107,7 @@ pub enum StoreError {
     },
 }
 
-/// A JSON file; written to `<file>.tmp` and renamed, so a crash leaves the old state intact.
+/// A JSON file; replaced whole ([`crate::files::replace`]), so a crash leaves the old state intact.
 #[derive(Debug, Clone)]
 pub struct FileStore {
     path: PathBuf,
@@ -162,10 +161,6 @@ impl ResumeStore for FileStore {
             path: self.path.clone(),
             source,
         };
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).map_err(io)?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
         let parse = |source| StoreError::Parse {
             path: self.path.clone(),
             source,
@@ -175,11 +170,7 @@ impl ResumeStore for FileStore {
             map.insert("version".into(), FORMAT.into());
         }
         let text = serde_json::to_string(&value).map_err(parse)?;
-        let mut file = fs::File::create(&tmp).map_err(io)?;
-        file.write_all(text.as_bytes()).map_err(io)?;
-        file.sync_all().map_err(io)?;
-        drop(file);
-        fs::rename(&tmp, &self.path).map_err(io)
+        crate::files::replace(&self.path, text.as_bytes()).map_err(io)
     }
 }
 

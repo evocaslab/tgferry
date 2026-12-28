@@ -7,7 +7,7 @@ import { installBackend, SCREENS, type Theme } from "./backend";
 // other, a sticky bar that takes most of the window. Look at the pictures too: no rule sees "ugly".
 
 const WIDTHS = [
-  { name: "phone", width: 390, height: 844 },
+  { name: "phone", width: 375, height: 844 },
   { name: "desktop", width: 1280, height: 800 },
 ];
 const THEMES: Theme[] = ["light", "dark"];
@@ -37,6 +37,18 @@ async function layoutProblems(page: Page): Promise<string[]> {
     };
     if (document.documentElement.scrollWidth > window.innerWidth) {
       problems.push(`sideways scroll: page ${String(document.documentElement.scrollWidth)} px in a ${String(window.innerWidth)} px window`);
+      // Name the cause: text can run past its box while every box fits (one long word, a control's own content).
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (range.getBoundingClientRect().right > window.innerWidth + 1) problems.push(`text past the edge: ${(node.textContent ?? "").trim().slice(0, 40)}`);
+      }
+      for (const el of document.querySelectorAll("body *")) {
+        const r = el.getBoundingClientRect();
+        const right = r.left + el.scrollWidth;
+        if (r.width > 0 && right > window.innerWidth + 1) problems.push(`${name(el)}: ends at ${String(Math.round(right))} px`);
+      }
     }
     for (const el of document.querySelectorAll("body *")) {
       if (!visible(el)) continue;
