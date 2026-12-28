@@ -66,7 +66,7 @@ repos:
 -   repo: https://github.com/evocaslab/dossier
     # A story of docs/user-stories.md marked built must name tests that exist, and the Index must match. Pinned by the
     # commit of the release tag.
-    rev: 862b649525e87a2fe2a96c5c68a995b31f461c16 # v0.7.0
+    rev: 019d5f4f6b23641d29b4f9daafc6d702f7a486a6 # v0.8.2
     hooks:
     -   id: dossier
         name: user stories name existing tests
