@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "evocaslab-tgferry-cli"
-version = "0.2.64"
+version = "0.2.65"
 dependencies = [
  "clap",
  "ctrlc",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "evocaslab-tgferry-core"
-version = "0.2.64"
+version = "0.2.65"
 dependencies = [
  "directories",
  "evocaslab-keel",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "tgferry-app"
-version = "0.2.64"
+version = "0.2.65"
 dependencies = [
  "evocaslab-tgferry-core",
  "serde",

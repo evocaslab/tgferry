@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.65] - 2026-12-28
+
+### Changed
+
+- chore(deps): take @evocaslab/ui 0.83.1 (5f5ba06)
+
 ## [0.2.64] - 2026-12-28
 
 ### Fixed
