@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.64] - 2026-12-28
+
 ### Fixed
 
 - A message that arrived but whose answer was lost on the way (a dropped connection, a crash) is not sent a second time:
