@@ -10,7 +10,7 @@ use tgferry_core::login::{Login, LoginStep};
 use tgferry_core::model::{ChatId, ChatInfo, ContentStats, Message, MessageId};
 use tgferry_core::overview::{ChatCounts, HistoryPage};
 use tgferry_core::paths::AppPaths;
-use tgferry_core::traits::{Account, CallResult};
+use tgferry_core::traits::{Account, CallResult, SendId};
 
 use crate::dto::{ApiError, ErrorCode};
 
@@ -156,16 +156,33 @@ impl Account for DemoSession {
         self.fake().download(message)
     }
 
-    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
-        self.fake().forward(from, messages, to)
+    fn forward(
+        &mut self,
+        from: ChatId,
+        messages: &[MessageId],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
+        self.fake().forward(from, messages, sends, to)
     }
 
-    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
-        self.fake().send_copy(message, data, to)
+    fn send_copy(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+    ) -> CallResult<()> {
+        self.fake().send_copy(message, data, send, to)
     }
 
-    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
-        self.fake().send_album(items, to)
+    fn send_album(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
+        self.fake().send_album(items, sends, to)
     }
 }
 

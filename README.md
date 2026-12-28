@@ -148,7 +148,10 @@ technical details live here.
   message Telegram is already sending or forwarding is finished first. A second Ctrl+C quits at once: the state is saved
   every 25 moved units (a paged copy: a quarter of the page size, at least 25), before a Telegram wait and after each
   page, so up to that many of the last moves may then be missing from it. Run the same command again: a file already at
-  the destination is skipped, but a text or link message moved since the last save can be sent twice.
+  the destination is skipped, and any other message goes out under the id it had, which Telegram does not deliver twice
+  (how long it remembers an id is not documented).
+- **An album that arrived only in part** is listed as failed with the reason `partial`: it is not counted as moved, never
+  deleted from the source and not sent again by itself. Look at the destination and send what is missing by hand.
 - **The same in the window:** step 3 of the Transfer screen has the dates and the "Max messages" and "Max size (MB)"
   fields (applied when you leave a field; the preview shows how many units the limits left out), the "Big chat" fields
   "Page size" and "Search text" plus "Start from the oldest message" (the `--page-size`, `--search` and `--restart`

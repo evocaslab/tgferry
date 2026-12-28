@@ -49,6 +49,10 @@ pub enum TransferError {
     /// This message cannot be copied by download and re-send (a poll, a location, a contact): not retried, reported.
     #[error("cannot be copied: {0}")]
     Unsupported(String),
+    /// Only a part of a group of messages arrived, or it is unknown which part. Never retried and never counted as
+    /// moved: a second send would repeat what did arrive. The user looks at the destination.
+    #[error("only a part arrived: {0}")]
+    Partial(String),
     /// The user stopped the call: a watcher answered [`ControlFlow::Break`]. Nothing was sent; never retried.
     #[error("stopped on request")]
     Cancelled,
@@ -61,6 +65,10 @@ pub enum TransferError {
 /// window keeps a big destination from costing hundreds of requests; a file older than the window is not found, so it
 /// is moved again (the same as before this check existed).
 pub const DESTINATION_WINDOW: usize = 2000;
+
+/// The id a client gives to one message it sends (Telegram's `random_id`). A retry passes the same one, so Telegram
+/// refuses to deliver the message a second time. See [`crate::resume::send_id`].
+pub type SendId = i64;
 
 /// Result of one Telegram call.
 pub type CallResult<T> = Result<T, TransferError>;
@@ -216,13 +224,36 @@ pub trait Account {
     /// The file of one message (empty for a message without a file).
     fn download(&mut self, message: &Message) -> CallResult<Vec<u8>>;
     /// Forward `messages` of `from` to `to` on Telegram's servers, without downloading (the source label stays).
-    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()>;
-    /// Send one message as a copy (text, or the downloaded file) to `to`, without the source label.
-    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()>;
+    /// `sends` holds one id per message, in the same order. `Ok` means that every message arrived;
+    /// [`TransferError::Partial`] that some did not, or that this is unknown.
+    ///
+    /// The rule for this and the two sends below: an error may hide a delivery (the answer was lost on the way), so a
+    /// retry passes the same `sends`, and an account that has seen them delivers nothing again.
+    fn forward(
+        &mut self,
+        from: ChatId,
+        messages: &[MessageId],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()>;
+    /// Send one message as a copy (text, or the downloaded file) to `to`, without the source label. An already seen
+    /// `send` is a success: the message arrived earlier.
+    fn send_copy(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+    ) -> CallResult<()>;
     /// Send the `items` (a message and its downloaded file each, in the original order, 2 to
-    /// [`crate::model::ALBUM_MAX`]) to `to` as one album, each caption on the item it came from. All or nothing: on an
-    /// error no part of the album was sent, so the caller retries the whole album.
-    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()>;
+    /// [`crate::model::ALBUM_MAX`]) to `to` as one album, each caption on the item it came from, with one id of
+    /// `sends` per item. Telegram takes the album whole or refuses it, so already seen `sends` are a success.
+    fn send_album(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()>;
     /// [`Account::download`], telling `watch` how far it is. A client without byte progress says nothing. When
     /// `watch` answers [`ControlFlow::Break`] the download ends with [`TransferError::Cancelled`].
     fn download_watched(
@@ -239,21 +270,23 @@ pub trait Account {
         &mut self,
         message: &Message,
         data: Vec<u8>,
+        send: SendId,
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         let _ = watch;
-        self.send_copy(message, data, to)
+        self.send_copy(message, data, send, to)
     }
     /// [`Account::send_album`], telling `watch` how far the upload of each file is.
     fn send_album_watched(
         &mut self,
         items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
         to: ChatId,
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<()> {
         let _ = watch;
-        self.send_album(items, to)
+        self.send_album(items, sends, to)
     }
 }
 

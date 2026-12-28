@@ -2,6 +2,7 @@
 //! `FLOOD_WAIT`, save the resume state, stop on request (also in the middle of one file). This loop never deletes a source message; the optional deletion is the separate step in
 //! [`crate::cleanup`].
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,7 +11,7 @@ use serde::Serialize;
 use crate::backoff::{Policy, RetryNotice, RetryReason, Sleeper, retry};
 use crate::model::{ChatId, ContentKind, Message, MessageId};
 use crate::plan::{CopyPlan, Method, PlanEntry};
-use crate::resume::{Failure, ResumeStore, State, StoreError};
+use crate::resume::{Failure, PARTIAL, ResumeStore, State, StoreError, new_send_key, send_id};
 use crate::traits::{Account, CallResult, FileBytes, TransferError};
 
 /// Writes the state before a flood wait: the wait may be an hour, and an app closed during it must not forget what
@@ -150,7 +151,7 @@ pub struct Progress {
     #[serde(skip)]
     pub chunk: usize,
     /// The newest item that failed for good: its first message id and the short reason (`expired`, `transient`,
-    /// `restricted`, `unsupported`). The app shows it; not part of the JSON summary.
+    /// `restricted`, `unsupported`, `partial`). The app shows it; not part of the JSON summary.
     #[serde(skip)]
     pub last_failure: Option<(MessageId, &'static str)>,
     /// The source chat refused a forward (it restricts saving content): this run copies from then on. The app shows
@@ -221,6 +222,46 @@ fn planned(plan: &CopyPlan) -> Progress {
     progress
 }
 
+/// Count one unit of the plan as moved, now or earlier.
+fn count_moved(entry: &PlanEntry, progress: &mut Progress) {
+    progress.done += 1;
+    tally(&mut progress.kinds, &entry.items, true);
+    progress.albums += usize::from(entry.is_album());
+    progress.bytes_done += entry.bytes();
+}
+
+/// Count one unit of the plan that this run moved, and how.
+fn count_sent(entry: &PlanEntry, used: Method, progress: &mut Progress) {
+    count_moved(entry, progress);
+    progress.bytes_run += entry.bytes();
+    match used {
+        Method::Forward => progress.forwarded += 1,
+        Method::Reupload => progress.reuploaded += 1,
+    }
+}
+
+/// The key of this transfer's send ids. A new one is saved before the first send: a run after a crash must give a
+/// message the id it had.
+fn send_key_of(state: &mut State, store: &mut dyn ResumeStore) -> Result<u64, StoreError> {
+    if let Some(key) = state.send_key {
+        return Ok(key);
+    }
+    let key = new_send_key();
+    state.send_key = Some(key);
+    store.save(state)?;
+    Ok(key)
+}
+
+/// The messages of the albums that arrived only in part in an earlier run.
+fn partial_items(state: &State) -> BTreeSet<(ChatId, MessageId)> {
+    state
+        .failed
+        .iter()
+        .filter(|f| f.reason == PARTIAL)
+        .map(|f| (f.chat, f.message))
+        .collect()
+}
+
 /// Run the plan.
 pub fn run(
     job: &Job<'_>,
@@ -240,6 +281,8 @@ pub fn run(
         }
         _ => state.destination = Some(job.to),
     }
+    let send_key = send_key_of(&mut state, store)?;
+    let partial = partial_items(&state);
     let mut progress = planned(job.plan);
     let mut since_save = 0_usize;
 
@@ -254,11 +297,19 @@ pub fn run(
             .iter()
             .all(|m| state.done.contains(&(m.chat, m.id)) || state.copied.contains(&m.unique_id))
         {
-            progress.done += 1;
+            count_moved(entry, &mut progress);
             progress.already += 1;
-            tally(&mut progress.kinds, &entry.items, true);
-            progress.albums += usize::from(entry.is_album());
-            progress.bytes_done += entry.bytes();
+            on_progress(&progress);
+            continue;
+        }
+        // Sending it again would repeat the part that arrived; it is already listed as failed.
+        if entry
+            .items
+            .iter()
+            .any(|m| partial.contains(&(m.chat, m.id)))
+        {
+            progress.failed += 1;
+            progress.last_failure = Some((entry.first().id, PARTIAL));
             on_progress(&progress);
             continue;
         }
@@ -271,6 +322,7 @@ pub fn run(
         let before = progress;
         let result = copy_one(
             entry,
+            send_key,
             job,
             account,
             &mut saving,
@@ -293,21 +345,14 @@ pub fn run(
                     state.done.insert((m.chat, m.id));
                     state.copied.insert(&m.unique_id);
                 }
-                progress.done += 1;
-                tally(&mut progress.kinds, &entry.items, true);
-                progress.albums += usize::from(entry.is_album());
-                progress.bytes_done += entry.bytes();
-                progress.bytes_run += entry.bytes();
-                match used {
-                    Method::Forward => progress.forwarded += 1,
-                    Method::Reupload => progress.reuploaded += 1,
-                }
+                count_sent(entry, used, &mut progress);
             }
             Err(TransferError::FloodWait { seconds }) => {
                 store.save(&state)?;
                 return Ok((Outcome::FloodWait { seconds }, progress));
             }
-            // Nothing of this item was sent: it stays unmarked and the next run moves it.
+            // It stays unmarked and the next run moves it, under the same send ids: if an earlier attempt arrived
+            // after all, Telegram delivers nothing again.
             Err(TransferError::Cancelled) => {
                 store.save(&state)?;
                 return Ok((Outcome::Interrupted, progress));
@@ -343,7 +388,7 @@ fn record_failure(
         reason = reason(error),
         "an item failed for good"
     );
-    // Every item of a failed album is listed: none was sent, the next run retries the whole album.
+    // Every item of a failed album is listed: the next run retries the whole album, except one that arrived in part.
     for m in &entry.items {
         state.failed.push(Failure {
             chat: m.chat,
@@ -359,14 +404,22 @@ fn reason(e: &TransferError) -> &'static str {
         TransferError::Transient(_) | TransferError::FloodWait { .. } => "transient",
         TransferError::ForwardRestricted => "restricted",
         TransferError::Unsupported(_) => "unsupported",
+        TransferError::Partial(_) => PARTIAL,
         TransferError::Cancelled => "cancelled",
         TransferError::Fatal(_) => "fatal",
     }
 }
 
-/// Move one message; the method that worked. `restricted` remembers that this chat refused forwarding.
+/// Move one message or album; the method that worked. Every attempt uses the send ids that `send_key` gives, so an
+/// attempt whose answer was lost is not repeated at the destination. `restricted` remembers that this chat refused
+/// forwarding.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one private step of `run`; a struct would only rename the borrows it splits"
+)]
 fn copy_one(
     entry: &PlanEntry,
+    send_key: u64,
     job: &Job<'_>,
     account: &mut dyn Account,
     sleeper: &mut dyn Sleeper,
@@ -376,9 +429,14 @@ fn copy_one(
 ) -> CallResult<Method> {
     let item = entry.first();
     let ids: Vec<_> = entry.items.iter().map(|m| m.id).collect();
+    let sends: Vec<_> = entry
+        .items
+        .iter()
+        .map(|m| send_id(send_key, m.chat, m.id))
+        .collect();
     if entry.method == Method::Forward && !*restricted {
         let r = retry(&job.policy, sleeper, || {
-            account.forward(item.chat, &ids, job.to)
+            account.forward(item.chat, &ids, &sends, job.to)
         });
         match r {
             Ok(()) => return Ok(Method::Forward),
@@ -404,7 +462,7 @@ fn copy_one(
         }
         retry(&job.policy, sleeper, || {
             control.check()?;
-            account.send_album_watched(&files, job.to, watch)
+            account.send_album_watched(&files, &sends, job.to, watch)
         })?;
         return Ok(Method::Reupload);
     }
@@ -412,9 +470,10 @@ fn copy_one(
         control.check()?;
         account.download_watched(item, watch)
     })?;
+    let send = send_id(send_key, item.chat, item.id);
     retry(&job.policy, sleeper, || {
         control.check()?;
-        account.send_copy_watched(item, data.clone(), job.to, watch)
+        account.send_copy_watched(item, data.clone(), send, job.to, watch)
     })?;
     Ok(Method::Reupload)
 }
