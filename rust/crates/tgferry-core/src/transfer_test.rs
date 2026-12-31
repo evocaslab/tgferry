@@ -668,7 +668,8 @@ fn the_next_run_knows_a_send_whose_answer_never_came() {
     let (_, p) = go(&mut a, &plan, &mut store).expect("resume");
     assert_eq!((p.done, p.failed), (2, 0));
     assert_eq!(copied_ids(&a), vec![1, 2]);
-    assert_eq!(store.state.failed, [] as [Failure; 0]);
+    let none: [Failure; 0] = [];
+    assert_eq!(store.state.failed, none);
     assert_eq!(
         crate::cleanup::deletable(
             PROTECTED,
