@@ -9,6 +9,8 @@ versioning: [SemVer](https://semver.org/).
 
 - A message that failed on one run and moves on a later resumed run is no longer left listed as failed: the report lists
   it only as moved, and deletion can offer it. A message that fails on more than one run is listed once.
+- With a date range set, a duplicate sent outside the range no longer hides a matching message or album inside the range
+  (an album is still kept or dropped whole by its first message).
 
 ## [0.2.65] - 2026-12-28
 

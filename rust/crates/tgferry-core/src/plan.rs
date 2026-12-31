@@ -281,6 +281,28 @@ const fn empty_plan(mode: Method) -> CopyPlan {
     }
 }
 
+/// Keep only the items whose unit falls inside `limits`: an album is kept or dropped whole by its first message.
+/// `items` must be in id order (oldest first).
+fn in_date_range<'a>(mut items: Vec<&'a Message>, limits: &Limits) -> Vec<&'a Message> {
+    if limits.since.is_none() && limits.until.is_none() {
+        return items;
+    }
+    let mut album_date: BTreeMap<i64, i64> = BTreeMap::new();
+    for item in &items {
+        if let Some(group) = item.grouped_id {
+            album_date.entry(group).or_insert(item.date);
+        }
+    }
+    items.retain(|item| {
+        let date = item
+            .grouped_id
+            .and_then(|g| album_date.get(&g).copied())
+            .unwrap_or(item.date);
+        limits.admits_date(date)
+    });
+    items
+}
+
 /// [`build_limited`] that also leaves out what `present` says the destination already holds (a window of its recent
 /// history, see [`crate::present`]): a file with the same unique id, or the same size and file name, and an album only
 /// when every one of its members is there (a partly present album is moved whole). The count goes to
@@ -307,6 +329,7 @@ pub fn build_skipping(
     let mut plan = empty_plan(mode_for(chat, copy_without_label));
     let mut items: Vec<&Message> = messages.iter().filter(|m| filter.allows(m.kind)).collect();
     items.sort_by_key(|m| m.id);
+    let items = in_date_range(items, limits);
     // An album is present only when all its members are; one that is not is moved whole.
     let mut album_present: BTreeMap<i64, bool> = BTreeMap::new();
     for item in &items {
@@ -344,7 +367,6 @@ pub fn build_skipping(
         }
     }
     let mut messages_planned = 0_u64;
-    units.retain(|u| u.first().is_some_and(|m| limits.admits_date(m.date)));
     let total_units = units.len();
     for (at, unit) in units.into_iter().enumerate() {
         let entry = PlanEntry {
@@ -761,6 +783,75 @@ mod tests {
             ..Limits::default()
         };
         assert_eq!(shape(&plan_of(&messages, &from_a)), vec![vec![1, 2, 3, 4]]);
+    }
+
+    #[test]
+    fn a_duplicate_outside_the_date_range_does_not_hide_one_inside_it() {
+        let mut messages = vec![
+            Message {
+                date: 100,
+                ..photo(1, "u1")
+            },
+            Message {
+                date: 200,
+                ..photo(2, "u1")
+            },
+        ];
+        let limits = Limits {
+            since: Some(150),
+            ..Limits::default()
+        };
+        let plan = plan_of(&messages, &limits);
+        assert_eq!(shape(&plan), vec![vec![2]]);
+        assert_eq!(plan.skipped_duplicates, 0);
+
+        // A second copy inside the range is still counted as a duplicate; one after `until` is not.
+        messages.push(Message {
+            date: 250,
+            ..photo(3, "u1")
+        });
+        messages.push(Message {
+            date: 400,
+            ..photo(4, "u1")
+        });
+        let bounded = Limits {
+            since: Some(150),
+            until: Some(300),
+            ..Limits::default()
+        };
+        let plan = plan_of(&messages, &bounded);
+        assert_eq!(shape(&plan), vec![vec![2]]);
+        assert_eq!(plan.skipped_duplicates, 1);
+    }
+
+    #[test]
+    fn an_album_stays_a_unit_and_is_not_hidden_by_an_out_of_range_twin() {
+        // Album 1 starts before `since` (100, 160), so it is dropped whole even though item 2 is after `since`.
+        // Album 2 starts inside the range (200, 260), so it is kept whole even though item 4 is after `until`,
+        // and item 3 shares its unique id with item 2 of the dropped album.
+        let mut messages = album(1, 1, 2, 100);
+        let mut second = album(2, 3, 2, 200);
+        second[0].unique_id.clone_from(&messages[1].unique_id);
+        messages.extend(second);
+        let limits = Limits {
+            since: Some(150),
+            until: Some(220),
+            ..Limits::default()
+        };
+        let plan = plan_of(&messages, &limits);
+        assert_eq!(shape(&plan), vec![vec![3, 4]]);
+        assert_eq!(plan.skipped_duplicates, 0);
+
+        // An out-of-range single message must not hide a member of an in-range album either.
+        let earlier = Message {
+            date: 100,
+            ..photo(1, "g2-0")
+        };
+        let mut with_single = vec![earlier];
+        with_single.extend(album(2, 2, 2, 200));
+        let plan = plan_of(&with_single, &limits);
+        assert_eq!(shape(&plan), vec![vec![2, 3]]);
+        assert_eq!(plan.skipped_duplicates, 0);
     }
 
     #[test]
