@@ -340,13 +340,7 @@ pub fn run(
             return Err(e.into());
         }
         match result {
-            Ok(used) => {
-                for m in &entry.items {
-                    state.done.insert((m.chat, m.id));
-                    state.copied.insert(&m.unique_id);
-                }
-                count_sent(entry, used, &mut progress);
-            }
+            Ok(used) => mark_done(entry, used, &mut progress, &mut state),
             Err(TransferError::FloodWait { seconds }) => {
                 store.save(&state)?;
                 return Ok((Outcome::FloodWait { seconds }, progress));
@@ -374,6 +368,19 @@ pub fn run(
     Ok((Outcome::Finished, progress))
 }
 
+/// Mark one moved unit as done, clear any earlier failure for its messages, and count it.
+fn mark_done(entry: &PlanEntry, used: Method, progress: &mut Progress, state: &mut State) {
+    for m in &entry.items {
+        state.done.insert((m.chat, m.id));
+        state.copied.insert(&m.unique_id);
+    }
+    for m in &entry.items {
+        let id = (m.chat, m.id);
+        state.failed.retain(|f| (f.chat, f.message) != id);
+    }
+    count_sent(entry, used, progress);
+}
+
 /// Count one item that failed for good and list it in the state.
 fn record_failure(
     entry: &PlanEntry,
@@ -390,6 +397,8 @@ fn record_failure(
     );
     // Every item of a failed album is listed: the next run retries the whole album, except one that arrived in part.
     for m in &entry.items {
+        let id = (m.chat, m.id);
+        state.failed.retain(|f| (f.chat, f.message) != id);
         state.failed.push(Failure {
             chat: m.chat,
             message: m.id,

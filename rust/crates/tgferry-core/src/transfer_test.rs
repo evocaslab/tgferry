@@ -668,6 +668,17 @@ fn the_next_run_knows_a_send_whose_answer_never_came() {
     let (_, p) = go(&mut a, &plan, &mut store).expect("resume");
     assert_eq!((p.done, p.failed), (2, 0));
     assert_eq!(copied_ids(&a), vec![1, 2]);
+    let none: [Failure; 0] = [];
+    assert_eq!(store.state.failed, none);
+    assert_eq!(
+        crate::cleanup::deletable(
+            PROTECTED,
+            &a.messages[&PROTECTED],
+            &ContentFilter::all(),
+            &store.state,
+        ),
+        vec![1, 2]
+    );
 }
 
 #[test]
@@ -723,4 +734,64 @@ fn a_forwarded_album_whose_answer_was_lost_is_left_to_the_user() {
     assert_eq!((p.done, p.failed), (0, 1));
     assert_eq!(a.sent.len(), 1);
     assert!(store.state.done.is_empty());
+}
+
+#[test]
+fn an_item_that_fails_twice_is_listed_once_and_other_failures_stay() {
+    let mut a = account();
+    let mut plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    for _ in 0..Policy::default().max_attempts {
+        a.script
+            .push_back(TransferError::Transient("network".into()));
+    }
+    plan.entries[1].items[0].expired = true;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &plan, &mut store).expect("run 1");
+    assert_eq!((p.done, p.failed), (0, 2));
+
+    let mut again = plan;
+    again.entries.truncate(1);
+    again.entries[0].items[0].expired = true;
+    let (_, p) = go(&mut a, &again, &mut store).expect("run 2");
+    assert_eq!((p.done, p.failed), (0, 1));
+    let failed = &store.state.failed;
+    assert_eq!(failed.len(), 2);
+    assert!(failed.contains(&Failure {
+        chat: PROTECTED,
+        message: 1,
+        reason: "expired".to_owned(),
+    }));
+    assert!(failed.contains(&Failure {
+        chat: PROTECTED,
+        message: 2,
+        reason: "expired".to_owned(),
+    }));
+}
+
+#[test]
+fn succeeding_removes_only_that_chat_and_message_and_keeps_order() {
+    let mut a = account();
+    let mut plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    plan.entries.truncate(1);
+    let mut store = MemoryStore::default();
+    let other_chat = Failure {
+        chat: OPEN,
+        message: 1,
+        reason: "transient".to_owned(),
+    };
+    let same_item = Failure {
+        chat: PROTECTED,
+        message: 1,
+        reason: "transient".to_owned(),
+    };
+    let other_message = Failure {
+        chat: PROTECTED,
+        message: 2,
+        reason: "expired".to_owned(),
+    };
+    store.state.failed = vec![other_chat.clone(), same_item, other_message.clone()];
+
+    let (out, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((out, p.done, p.failed), (Outcome::Finished, 1, 0));
+    assert_eq!(store.state.failed, vec![other_chat, other_message]);
 }
