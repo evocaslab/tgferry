@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A message that failed on one run and moves on a later resumed run is no longer left listed as failed: the report lists
+  it only as moved, and deletion can offer it. A message that fails on more than one run is listed once.
+
 ## [0.2.65] - 2026-12-28
 
 ### Changed
