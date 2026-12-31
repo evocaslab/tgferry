@@ -35,4 +35,4 @@ rust-deny:
 # Run the CLI, for example `just rust-cli list --demo`.
 [group('rust')]
 rust-cli *args:
-    cd {{ rust_dir }} && {{ cargo }} run -q -p evocaslab-tgferry-cli --{{ args }}
+    cd {{ rust_dir }} && {{ cargo }} run -q -p evocaslab-tgferry-cli -- {{ args }}

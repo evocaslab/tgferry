@@ -32,10 +32,10 @@ built in". The real client is the cargo feature `mtproto`; the user builds and l
 
 ```bash
 cd rust
-cargo run -p tgferry-cli --features mtproto -- login
+cargo run -p evocaslab-tgferry-cli --features mtproto -- login
 ```
 
-After that, replace `just rust-cli` with `cargo run -p tgferry-cli --features mtproto --` (in `rust/`).
+After that, replace `just rust-cli` with `cargo run -p evocaslab-tgferry-cli --features mtproto --` (in `rust/`).
 
 ## Commands
 
