@@ -5,6 +5,8 @@ own account.
 
 Status: experimental (0.x releases; see [Current state](#current-state)).
 
+Is this the right tool for you? [WHY.md](WHY.md) says when to use another one.
+
 - **What.** A Rust core with a CLI and a desktop window (Tauri 2 + Vue 3), in Ukrainian (default) and English, with a
   dry-run preview, dedupe, backoff, pause and resume.
 - **Why.** Sorting media between chats by hand is slow; tgferry picks messages by type and resumes from a state file
