@@ -54,12 +54,26 @@ pub fn deletable(
 
 /// Delete `ids` of `chat`, batch by batch. Stops at the first refused call and reports it; nothing is retried.
 pub fn delete_moved(account: &mut dyn Account, chat: ChatId, ids: &[MessageId]) -> DeleteReport {
+    delete_moved_while(account, chat, ids, &mut |_| true)
+}
+
+/// [`delete_moved`] that tells the caller how far it is: `step` gets the number deleted before every batch, and
+/// `false` stops there. What was deleted stays deleted; the rest is left.
+pub fn delete_moved_while(
+    account: &mut dyn Account,
+    chat: ChatId,
+    ids: &[MessageId],
+    step: &mut dyn FnMut(usize) -> bool,
+) -> DeleteReport {
     let mut report = DeleteReport {
         requested: ids.len(),
         deleted: 0,
         error: None,
     };
     for batch in ids.chunks(BATCH) {
+        if !step(report.deleted) {
+            break;
+        }
         match account.delete_messages(chat, batch) {
             Ok(()) => report.deleted += batch.len(),
             Err(e) => {

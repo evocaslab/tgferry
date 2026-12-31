@@ -1,0 +1,8 @@
+id: t0
+kind: container
+name: "T0 commit: prek hooks (fixers, fmt, secrets, user stories)"
+parent: tgferry
+tech: "prek"
+sources:
+  - {kind: file, ref: .pre-commit-config.yaml}
+# The `dev-flow` hook runs `tierline check` on the flow's wiring.

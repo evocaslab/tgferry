@@ -28,9 +28,10 @@ repos:
         pass_filenames: false
     -   id: needs-current
         name: needs.yaml is valid and its generated blocks are current
-        language: system
-        entry: bash -c 'scripts/needs.py lint && scripts/needs.py render --check'
-        files: '^(needs\.yaml|README\.md|scripts/needs\.py|rust/rust-toolchain\.toml)$'
+        language: python
+        additional_dependencies: ["evocaslab-needs==0.1.2"]
+        entry: bash -c 'needs lint && needs render --check'
+        files: '^(needs\.yaml|README\.md|rust/rust-toolchain\.toml)$'
         pass_filenames: false
     -   id: cargo-fmt
         name: cargo fmt --check
@@ -42,19 +43,42 @@ repos:
         name: cargo clippy -D warnings
         language: system
         entry: bash -c 'cd rust && cargo clippy --workspace --all-targets --all-features -- -D warnings'
+        stages: [pre-push]
         files: '^rust/.*\.(rs|toml)$|^(assets|docs)/'
         pass_filenames: false
     -   id: app-ui-check
         name: app UI (vue-tsc, eslint, vitest)
         language: system
         entry: just app-check
+        stages: [pre-push]
         files: '^app/ui/(src|tests)/|^app/ui/(package\.json|pnpm-lock\.yaml|tsconfig\.json|eslint\.config\.js|vite\.config\.ts)$|^assets/i18n/'
         pass_filenames: false
 - repo: local
   hooks:
     - id: no-backlog-files
-      # Items live in the backlog hub: no docs/backlog item file in a commit (vendored by HQ).
+      # Items live in the backlog hub: no docs/backlog item file in a commit.
       name: no backlog item files
-      entry: uv run --script scripts/no_backlog_files.py
-      language: system
+      entry: tierline backlog-files
+      language: python
+      additional_dependencies: ["evocaslab-tierline==0.5.0"]
       files: ^docs/backlog/B-[^/]*\.md$
+
+-   repo: https://github.com/evocaslab/dossier
+    # A story of docs/user-stories.md marked built must name tests that exist, and the Index must match. Pinned by the
+    # commit of the release tag.
+    rev: a982996a5422b47c882f6fae5a9559a05dd0d51d # v0.9.0
+    hooks:
+    -   id: dossier
+        name: user stories name existing tests
+        args: [stories]
+
+-   repo: local
+    hooks:
+    -   id: dev-flow
+        # The rules of dev-flow.toml and the "Development flow" lines of AGENTS.md (HQ practices/dev-flow.md).
+        name: dev-flow
+        entry: tierline check
+        language: python
+        additional_dependencies: ["evocaslab-tierline==0.5.0"]
+        pass_filenames: false
+        always_run: true

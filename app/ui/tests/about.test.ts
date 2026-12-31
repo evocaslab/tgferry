@@ -30,7 +30,7 @@ describe("AboutScreen", () => {
   it("shows the version, the licence, the source and the not-affiliated line", async () => {
     const w = mount(AboutScreen);
     await flushPromises();
-    expect(w.get("[data-testid=version-line]").text()).toBe(info.version_line);
+    expect(w.get("[data-testid=about-version]").text()).toContain(info.version);
     expect(w.get("[data-testid=licence]").text()).toBe("about.licence_value");
     expect(w.text()).toContain("https://github.com/evocaslab/tgferry");
     expect(w.get("[data-testid=disclaimer]").text()).toBe("about.disclaimer");

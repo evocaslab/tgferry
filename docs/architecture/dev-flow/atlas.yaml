@@ -1,0 +1,6 @@
+format: atlas/0
+workspace: tgferry-dev-flow
+title: "tgferry dev flow: commit to release"
+sources:
+  - {repo: evocaslab/tgferry, path: ., model: docs/architecture/dev-flow/}
+imports: []

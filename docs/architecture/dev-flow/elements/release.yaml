@@ -1,0 +1,8 @@
+id: release
+kind: container
+name: "Release: auto-release tags vX.Y.Z when the shipped app changed (not build settings or dev dependencies); the tag run adds the Windows archive (its failure fails the run) and publishes"
+parent: tgferry
+tech: "scripts/app-release.sh, GitHub Actions"
+sources:
+  - {kind: file, ref: scripts/app-release.sh}
+  - {kind: file, ref: .github/workflows/app.yml}

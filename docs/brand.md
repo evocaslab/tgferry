@@ -59,8 +59,8 @@ Plain and exact, short sentences, no hype. Name the chat, the content type and t
 
 ## Logo rules
 
-- The mark is [`assets/logo.svg`](../assets/logo.svg): a white ferry hull carrying an amber message bubble over a
-  light wave, on a deep teal rounded square. It is the master of every app icon (`cargo tauri icon assets/logo.svg`)
+- The mark is [`brand/logo.svg`](../brand/logo.svg): a white ferry hull carrying an amber message bubble over a
+  light wave, on a deep teal rounded square. It is the master of every app icon (`cargo tauri icon brand/logo.svg`)
   and of `app/ui/src/assets/logo.svg`.
 - Keep the 512 viewBox and the 64 unit margin; do not recolour it with Telegram's blue or add a paper plane.
 - Next to the mark, write the word "tgferry" in the body font.

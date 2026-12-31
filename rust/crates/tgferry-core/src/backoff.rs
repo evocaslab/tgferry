@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use crate::traits::{CallResult, TransferError};
 
+/// The longest wait sat out by itself; a longer one is shown and left to the user.
+pub const LONGEST_WAIT: Duration = Duration::from_hours(24);
+
 /// Why [`retry`] is about to wait before calling again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryReason {
@@ -38,6 +41,17 @@ pub trait Sleeper {
     fn retrying(&mut self, notice: &RetryNotice) {
         let _ = notice;
     }
+
+    /// Telegram asked to wait: every `FLOOD_WAIT` [`retry`] meets, waited out or not. Nothing by default.
+    fn flooded(&mut self, seconds: u32) {
+        let _ = seconds;
+    }
+
+    /// The user stopped the run while it was waiting: [`retry`] gives up instead of calling again, so a wait that was
+    /// cut short never turns into an early request. Never by default.
+    fn cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// Sleeps the thread.
@@ -53,8 +67,10 @@ impl Sleeper for ThreadSleeper {
 /// How long and how often to retry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
-    /// Calls in total (the first one included).
+    /// Calls in total (the first one included) when the failures are temporary ones.
     pub max_attempts: u32,
+    /// Calls in total when Telegram keeps asking to wait.
+    pub max_flood_attempts: u32,
     /// Added to every `FLOOD_WAIT` (Telegram's number is a minimum).
     pub flood_margin: Duration,
     /// A `FLOOD_WAIT` longer than this is not waited out: the transfer pauses and can be resumed later.
@@ -69,6 +85,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             max_attempts: 6,
+            max_flood_attempts: 6,
             flood_margin: Duration::from_secs(1),
             max_flood_wait: Duration::from_mins(15),
             base: Duration::from_secs(2),
@@ -93,30 +110,39 @@ pub fn retry<T>(
     sleeper: &mut dyn Sleeper,
     mut op: impl FnMut() -> CallResult<T>,
 ) -> CallResult<T> {
-    let mut attempt = 0_u32;
+    let (mut failures, mut floods) = (0_u32, 0_u32);
     loop {
         let err = match op() {
             Ok(v) => return Ok(v),
             Err(e) => e,
         };
-        attempt += 1;
-        if attempt >= policy.max_attempts {
-            return Err(err);
-        }
-        let (reason, wait) = match err {
+        let (reason, wait, attempt, max_attempts) = match err {
             TransferError::FloodWait { seconds } => {
+                sleeper.flooded(seconds);
+                floods = floods.saturating_add(1);
                 let wait = Duration::from_secs(u64::from(seconds));
-                if wait > policy.max_flood_wait {
+                if floods >= policy.max_flood_attempts || wait > policy.max_flood_wait {
                     return Err(TransferError::FloodWait { seconds });
                 }
                 (
                     RetryReason::FloodWait { seconds },
                     wait + policy.flood_margin,
+                    floods,
+                    policy.max_flood_attempts,
                 )
             }
             TransferError::Transient(ref why) => {
-                tracing::warn!(attempt, error = %why, "temporary failure, retrying");
-                (RetryReason::Temporary, policy.backoff(attempt - 1))
+                failures += 1;
+                if failures >= policy.max_attempts {
+                    return Err(err);
+                }
+                tracing::warn!(attempt = failures, error = %why, "temporary failure, retrying");
+                (
+                    RetryReason::Temporary,
+                    policy.backoff(failures - 1),
+                    failures,
+                    policy.max_attempts,
+                )
             }
             other => return Err(other),
         };
@@ -126,10 +152,18 @@ pub fn retry<T>(
         sleeper.retrying(&RetryNotice {
             reason,
             attempt,
-            max_attempts: policy.max_attempts,
+            max_attempts,
             wait,
         });
         sleeper.sleep(wait);
+        // Stopped during the wait: no further call. A flood wait is still ahead; after a temporary failure the run
+        // just ends as stopped.
+        if sleeper.cancelled() {
+            return Err(match reason {
+                RetryReason::FloodWait { seconds } => TransferError::FloodWait { seconds },
+                RetryReason::Temporary => TransferError::Cancelled,
+            });
+        }
     }
 }
 
@@ -211,9 +245,10 @@ mod tests {
                 },
                 RetryNotice {
                     reason: RetryReason::Temporary,
-                    attempt: 2,
+                    // Waits Telegram asked for and temporary failures are counted apart.
+                    attempt: 1,
                     max_attempts: 6,
-                    wait: Duration::from_secs(4),
+                    wait: Duration::from_secs(2),
                 },
             ]
         );
@@ -244,6 +279,24 @@ mod tests {
         let r = retry(&policy, &mut s, failing(errs));
         assert_eq!(r, Err(TransferError::Transient("net".into())));
         assert_eq!(s.waits.len(), 2);
+    }
+
+    #[test]
+    fn a_stop_during_a_temporary_wait_ends_without_another_call() {
+        struct Stopped;
+        impl Sleeper for Stopped {
+            fn sleep(&mut self, _: Duration) {}
+            fn cancelled(&self) -> bool {
+                true
+            }
+        }
+        let mut calls = 0;
+        let r = retry(&Policy::default(), &mut Stopped, || {
+            calls += 1;
+            Err::<(), _>(TransferError::Transient("net".into()))
+        });
+        assert_eq!(r, Err(TransferError::Cancelled));
+        assert_eq!(calls, 1);
     }
 
     #[test]

@@ -1,11 +1,11 @@
-// A tiny markdown renderer for the guide: headings, ordered and bullet lists (with wrapped lines), paragraphs,
-// `code`, <links>, `{#id}` anchors on headings. Output is escaped first, so the guide text can never inject markup.
+// A tiny markdown renderer for the guide: headings, ordered and bullet lists (with wrapped lines, bullets nested under a
+// number), paragraphs, **bold**, *italic*, `code`, <links>, [text](https links), `{#id}` anchors on headings. Output is escaped first, so the guide text can never inject markup.
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** `copyLabel` set: every `code` span is followed by a button that carries its text in `data-copy` (the caller copies it). */
+/** `copyLabel` set: every `code` span is followed by an icon button that carries its text in `data-copy` (the caller copies it). */
 export interface RenderOptions {
   copyLabel?: string;
 }
@@ -31,25 +31,61 @@ function codeBlock(lines: string[], options: RenderOptions): string {
   return `<div class="code-block"><pre><code>${markPlaceholders(escaped)}</code></pre>${button}</div>`;
 }
 
+const COPY_ICON =
+  '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+/** A value up to this long stays on one line with its copy button; a longer one may wrap. */
+const NOWRAP_MAX = 20;
+
+/** An escaped `code` value, with a small icon button after it when copying is asked for. */
+function codeSpan(code: string, label: string | undefined): string {
+  const element = `<code>${markPlaceholders(code)}</code>`;
+  if (label === undefined) return element;
+  const flag = hasPlaceholder(code) ? ' data-placeholders="1"' : "";
+  const button = `<button type="button" class="code-copy icon-copy" data-copy="${code}"${flag} aria-label="${label}: ${code}" title="${label}">${COPY_ICON}</button>`;
+  return `<span class="${code.length > NOWRAP_MAX ? "code-value" : "code-value nowrap"}">${element}${button}</span>`;
+}
+
+function link(href: string, text: string): string {
+  return `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+}
+
+/** Bold, italic and links of an escaped text without code spans. Underscores stay: names like `api_id` use them. */
+function emphasis(text: string): string {
+  return text
+    .replace(/\*\*(?!\s)(.+?)(?<!\s)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<![*\p{L}\p{N}])\*(?![\s*])([^*]+?)(?<!\s)\*(?![*\p{L}\p{N}])/gu, "<em>$1</em>");
+}
+
 function inline(raw: string, options: RenderOptions): string {
-  const label = options.copyLabel;
-  return escapeHtml(raw)
-    .replace(/`([^`]+)`/g, (_m, code: string) =>
-      label === undefined
-        ? `<code>${markPlaceholders(code)}</code>`
-        : `<code>${markPlaceholders(code)}</code><button type="button" class="code-copy" data-copy="${code}"${hasPlaceholder(code) ? ' data-placeholders="1"' : ""} aria-label="${label}: ${code}">${label}</button>`,
-    )
-    .replace(/&lt;(https:\/\/[^\s&]+)&gt;/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  // Code spans and links are set aside first, so nothing inside them is read as markdown.
+  const kept: string[] = [];
+  const keep = (html: string): string => `\u0000${kept.push(html) - 1}\u0000`;
+  const text = escapeHtml(raw.replace(/\u0000/g, ""))
+    .replace(/`([^`]+)`/g, (_m, code: string) => keep(codeSpan(code, options.copyLabel)))
+    .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, (_m, name: string, href: string) => keep(link(href, emphasis(name))))
+    .replace(/&lt;(https:\/\/[^\s&]+)&gt;/g, (_m, href: string) => keep(link(href, href)));
+  const put = (s: string): string => s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => put(kept[Number(i)] ?? ""));
+  return put(emphasis(text));
+}
+
+interface Item {
+  text: string[];
+  /** Bullets indented under a numbered item: they stay inside it, so the numbering goes on. */
+  sub: string[][];
 }
 
 export function renderMarkdown(md: string, options: RenderOptions = {}): string {
   const out: string[] = [];
   let fence: string[] | null = null;
   let list: "ul" | "ol" | null = null;
-  let item: string[] | null = null;
+  let item: Item | null = null;
   let para: string[] = [];
   const closeItem = (): void => {
-    if (item) out.push(`<li>${inline(item.join(" "), options)}</li>`);
+    if (item) {
+      const sub = item.sub.map((s) => `<li>${inline(s.join(" "), options)}</li>`).join("\n");
+      const nested = sub === "" ? "" : `\n<ul>\n${sub}\n</ul>`;
+      out.push(`<li>${inline(item.text.join(" "), options)}${nested}</li>`);
+    }
     item = null;
   };
   const closeList = (): void => {
@@ -79,8 +115,9 @@ export function renderMarkdown(md: string, options: RenderOptions = {}): string 
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     const bullet = /^\s*-\s+(.*)$/.exec(line);
-    const ordered = /^\s*\d+\.\s+(.*)$/.exec(line);
-    const text = (bullet ?? ordered)?.[1];
+    const ordered = /^\s*(\d+)\.\s+(.*)$/.exec(line);
+    const text = bullet?.[1] ?? ordered?.[2];
+    const nested = bullet !== null && list === "ol" && item !== null && /^\s{2,}/.test(line);
     if (heading) {
       flushPara();
       closeList();
@@ -88,18 +125,22 @@ export function renderMarkdown(md: string, options: RenderOptions = {}): string 
       const anchor = /^(.*?)\s*\{#([a-z0-9-]+)\}\s*$/.exec(heading[2] ?? "");
       const id = anchor ? ` id="${anchor[2] ?? ""}"` : "";
       out.push(`<h${level}${id}>${inline(anchor ? (anchor[1] ?? "") : (heading[2] ?? ""), options)}</h${level}>`);
+    } else if (nested) {
+      item?.sub.push([text ?? ""]);
     } else if (text !== undefined) {
       flushPara();
       closeItem();
       const kind = bullet ? "ul" : "ol";
       if (list !== kind) {
         closeList();
-        out.push(`<${kind}>`);
+        // A list resumed after a code block keeps its own number.
+        const first = ordered && ordered[1] !== "1" ? ` start="${ordered[1] ?? "1"}"` : "";
+        out.push(`<${kind}${first}>`);
         list = kind;
       }
-      item = [text];
+      item = { text: [text], sub: [] };
     } else if (item && /^\s+\S/.test(line)) {
-      item.push(line.trim());
+      (item.sub.at(-1) ?? item.text).push(line.trim());
     } else if (line.trim() === "") {
       flushPara();
       closeList();

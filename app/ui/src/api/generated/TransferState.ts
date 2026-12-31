@@ -3,4 +3,4 @@
 /**
  * Where the transfer stands.
  */
-export type TransferState = "idle" | "running" | "paused" | "flood_wait" | "finished" | "failed";
+export type TransferState = "idle" | "running" | "paused" | "waiting" | "flood_wait" | "finished" | "failed";

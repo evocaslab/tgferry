@@ -28,6 +28,8 @@ export interface BackendOptions {
   lang?: Lang;
   login?: LoginState;
   theme?: Theme;
+  /** A transfer is sitting out a wait Telegram asked for. */
+  waiting?: boolean;
 }
 
 const fixtures = {
@@ -40,9 +42,9 @@ const fixtures = {
 
 /** Install the mock before the app starts. Call before `page.goto`. */
 export async function installBackend(page: Page, options: BackendOptions = {}): Promise<void> {
-  const { lang = "ua", login = "logged_out" } = options;
+  const { lang = "ua", login = "logged_out", waiting = false } = options;
   await page.addInitScript(
-    ({ data, savedLang, loginState }) => {
+    ({ data, savedLang, loginState, waits }) => {
       try {
         localStorage.setItem("lang", savedLang);
       } catch {
@@ -64,10 +66,11 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         counted: false,
         member: true,
         deleted: false,
+        pinned: false,
         ...extra,
       });
       const chats = [
-        chat(1, "Родина", "group"),
+        chat(1, "Родина", "group", { pinned: true }),
         chat(2, "Дуже довга назва каналу з новинами про роботу, яка не вміщується в один рядок на вузькому екрані", "channel", {
           username: "very_long_channel_name_for_wrapping_checks",
           protected: true,
@@ -86,7 +89,9 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         forwarded: 0,
         reuploaded: 0,
         failed: 0,
-        skipped: 0,
+        skipped_repeated: 0,
+        skipped_expired: 0,
+        skipped_present: 0,
         already_done: 0,
         bytes_done: 0,
         bytes_total: 0,
@@ -94,9 +99,21 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         speed_bps: 0,
         eta_seconds: null,
         wait_seconds: null,
+        resume_at_ms: null,
+        reading: null,
+        reading_page: null,
+        reading_destination: null,
         message: null,
+        kinds: [],
+        chunk: null,
+        chunks: null,
+        waits_last_hour: 0,
+        at_risk: false,
         ...over,
       });
+      // The transfer the status poll answers with: idle, or one waiting 52 minutes until a button changes it.
+      const wait = { state: "waiting", total: 228, done: 10, wait_seconds: 3147, resume_at_ms: Date.now() + 3_148_000 };
+      let transfer = status(waits ? wait : {});
       const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
         about: () => ({
           version: "0.1.0",
@@ -124,13 +141,16 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
         chat_search: (a) => {
           const q = String(a.query).trim().toLowerCase();
           const every_dialog = a.all === true;
-          if (q === "") return { chats, found_by: "recent", min_query: 2, every_dialog };
-          if (q.length < 2) return { chats, found_by: "too_short", min_query: 2, every_dialog };
+          const answer = { min_query: 2, every_dialog, starred_missing: false };
+          if (q === "") return { ...answer, chats, found_by: "recent" };
+          if (q.length < 2) return { ...answer, chats, found_by: "too_short" };
           const found = chats.filter((c) => c.title.toLowerCase().includes(q));
-          return { chats: found, found_by: "search", min_query: 2, every_dialog };
+          return { ...answer, chats: found, found_by: "search" };
         },
         delete_preview: () => ({ title: "Родина", count: 0 }),
         delete_run: () => ({ requested: 0, deleted: 0, failed: 0 }),
+        delete_status: () => ({ reading: null, total: 0, deleted: 0, resume_at_ms: null }),
+        delete_cancel: () => ({ reading: null, total: 0, deleted: 0, resume_at_ms: null }),
         preview: () => ({
           title: "Родина",
           mode: "forward",
@@ -146,9 +166,12 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
           at_destination: 0,
           complete: true,
         }),
-        count_start: (a) => ({ chat: a.chat, state: "complete", read: 240, expected: null, message: null }),
-        count_status: () => ({ chat: null, state: "idle", read: 0, expected: null, message: null }),
-        count_cancel: () => ({ chat: null, state: "idle", read: 0, expected: null, message: null }),
+        saved_position: () => ({ kind: "this_choice", after: 4210, moved: 36, saved_at_ms: 1_770_000_000_000 }),
+        preview_wait: () => ({ resume_at_ms: null, listed: null, destination: null }),
+        preview_cancel: () => ({ resume_at_ms: null, listed: null, destination: null }),
+        count_start: (a) => ({ chat: a.chat, state: "complete", read: 240, expected: null, message: null, resume_at_ms: null }),
+        count_status: () => ({ chat: null, state: "idle", read: 0, expected: null, message: null, resume_at_ms: null }),
+        count_cancel: () => ({ chat: null, state: "idle", read: 0, expected: null, message: null, resume_at_ms: null }),
         chat_overview: (a) => ({
           chat: a.chat,
           title: "Родина",
@@ -169,10 +192,11 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
           })),
         }),
         transfer_start: () => status({ state: "running", total: 228 }),
-        transfer_pause: () => status({ state: "paused", total: 228, done: 10 }),
+        transfer_pause: () => (transfer = status({ ...(waits ? wait : { total: 228, done: 10 }), state: "paused" })),
         transfer_resume: () => status({ state: "running", total: 228, done: 10 }),
+        transfer_cancel: () => (transfer = status()),
         transfer_reset: () => status(),
-        transfer_status: () => status(),
+        transfer_status: () => transfer,
         // A short history with one wait and one error, so the status bar, the panel and the toast are all checked.
         activity: (a) => {
           const at = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -226,7 +250,7 @@ export async function installBackend(page: Page, options: BackendOptions = {}): 
       };
       Object.defineProperty(window, "__TAURI_INTERNALS__", { value: internals });
     },
-    { data: fixtures, savedLang: lang, loginState: login },
+    { data: fixtures, savedLang: lang, loginState: login, waits: waiting },
   );
 }
 
@@ -278,7 +302,8 @@ export const SCREENS: Screen[] = [
     open: async (page) => {
       await tab(page, "transfer");
       await page.locator("#from-results button").first().click();
-      await page.locator("#to-results button").nth(1).click();
+      // The second chat's row button; each row also holds a pin button.
+      await page.locator("#to-results li > button:first-child").nth(1).click();
       await page.locator("fieldset.step input[type=checkbox]").first().waitFor();
       await settle(page);
     },

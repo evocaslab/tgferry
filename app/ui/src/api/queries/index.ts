@@ -10,11 +10,14 @@ import type {
   CountStatus,
   DeleteInfo,
   DeleteResult,
+  DeleteStatus,
   Lang,
   PlanList,
   PreviewInfo,
   PreviewRequest,
+  PreviewWait,
   ReportSaved,
+  SavedPosition,
   SettingsInfo,
   TransferRequest,
   TransferStatus,
@@ -39,11 +42,14 @@ export const saveSettings = (stayLoggedIn: boolean): Promise<SettingsInfo> =>
  * One picker answer: recent chats for an empty query, else a bounded search (the backend caches and limits it). `all`
  * lists every dialog of the account first (slower, kept a while), so an old chat such as a deleted account is found.
  */
-export const chatSearch = (query: string, all = false): Promise<ChatSearchResult> =>
-  call("chat_search", all ? { query, all } : { query });
+export const chatSearch = (query: string, all = false, starred: number[] = []): Promise<ChatSearchResult> =>
+  call("chat_search", { query, ...(all && { all }), ...(starred.length > 0 && { starred }) });
 export const deletePreview = (): Promise<DeleteInfo> => call("delete_preview");
 export const deleteRun = (confirmCount: number): Promise<DeleteResult> =>
   call("delete_run", { confirm_count: confirmCount });
+/** How far a delete check or a deletion is; polled while one is out. */
+export const deleteStatus = (): Promise<DeleteStatus> => call("delete_status");
+export const deleteCancel = (): Promise<DeleteStatus> => call("delete_cancel");
 /**
  * The optional limits of a transfer as the screen's fields give them (all text): the dates `YYYY-MM-DD` (UTC), the
  * most messages and the most megabytes. An empty or invalid field is no limit on that side.
@@ -80,15 +86,31 @@ export function limitFields(l: TransferLimits): Pick<PreviewRequest, "since" | "
 }
 /** The paging fields of a transfer start; exported for its test. */
 export function pagingFields(l: TransferLimits): Pick<TransferRequest, "page_size" | "search" | "restart"> {
-  const size = positive(l.pageSize);
-  const search = (l.search ?? "").trim();
+  return pagedFields(l);
+}
+const NO_LIMITS: TransferLimits = { since: "", until: "" };
+/** The dates of the limits only (the paged mode takes no caps). */
+const dateFields = (l: TransferLimits): { since?: string; until?: string } => ({
+  ...(l.since ? { since: l.since } : {}),
+  ...(l.until ? { until: l.until } : {}),
+});
+/** The paged-copy fields as the screen gives them (text): the page size, the search text and the restart box. */
+export interface PagedFields {
+  pageSize?: string;
+  search?: string;
+  restart?: boolean;
+}
+/** The request fields of the paged mode; empty fields are absent, a bad page size is dropped. Exported for its test. */
+export function pagedFields(p: PagedFields): { page_size?: number; search?: string; restart?: boolean } {
+  const size = positive(p.pageSize);
+  const search = (p.search ?? "").trim();
+  const on = size !== undefined || search !== "";
   return {
     ...(size === undefined ? {} : { page_size: Math.min(Math.floor(size) || 1, MAX_MESSAGES) }),
     ...(search === "" ? {} : { search }),
-    ...(l.restart === true ? { restart: true } : {}),
+    ...(on && p.restart ? { restart: true } : {}),
   };
 }
-const NO_LIMITS: TransferLimits = { since: "", until: "" };
 /** The destination, once it is picked (the preview then counts the files already there). */
 const toField = (to: number | undefined): { to?: number } => (to === undefined ? {} : { to });
 /**
@@ -109,6 +131,10 @@ export const preview = (
     ...limitFields(limits),
     ...toField(to),
   });
+/** Whether a preview sits out a wait Telegram asked for; polled while one is out. */
+export const previewWait = (): Promise<PreviewWait> => call("preview_wait");
+/** Stop waiting: the waiting preview answers with the wait as its error. */
+export const previewCancel = (): Promise<PreviewWait> => call("preview_cancel");
 /** Count the whole history of a source chat in the background ("Count all"); poll `countStatus`. */
 export const countStart = (chat: number): Promise<CountStatus> => call("count_start", { chat });
 /** How far the background count got. */
@@ -126,6 +152,21 @@ export const planList = (
   to?: number,
 ): Promise<PlanList> =>
   call("plan_list", { from, kinds, copy_without_label: copyWithoutLabel, ...limitFields(limits), ...toField(to) });
+/** What is saved for a source and destination, for the same selection as a run. Reads a local file only. */
+export const savedPosition = (
+  from: number,
+  to: number,
+  kinds: ContentType[],
+  limits: TransferLimits,
+  search: string,
+): Promise<SavedPosition> =>
+  call("saved_position", {
+    from,
+    to,
+    kinds,
+    ...dateFields(limits),
+    ...(search.trim() === "" ? {} : { search: search.trim() }),
+  });
 /** Save the report of the last ended transfer as `<fileName>` (.json or .csv) in the app's reports folder. */
 export const reportSave = (fileName: string): Promise<ReportSaved> => call("report_save", { file_name: fileName });
 export const transferStart = (
@@ -134,17 +175,32 @@ export const transferStart = (
   kinds: ContentType[],
   copyWithoutLabel: boolean,
   limits: TransferLimits = NO_LIMITS,
-): Promise<TransferStatus> =>
-  call("transfer_start", {
+  paged: PagedFields = {},
+  autoContinue = true,
+): Promise<TransferStatus> => {
+  const fields = pagingFields({
+    ...limits,
+    pageSize: paged.pageSize?.trim() || limits.pageSize || "",
+    search: paged.search?.trim() || limits.search || "",
+    restart: paged.restart ?? limits.restart ?? false,
+  });
+  return call("transfer_start", {
+    // On by default in the app too; sent only when the user turned it off.
+    ...(autoContinue ? {} : { auto_continue: false }),
     from,
     to,
     kinds,
     copy_without_label: copyWithoutLabel,
-    ...limitFields(limits),
-    ...pagingFields(limits),
+    // A page size or a search reads the chat by pages; the backend refuses it together with a cap.
+    ...(fields.page_size === undefined && fields.search === undefined
+      ? limitFields(limits)
+      : { ...dateFields(limits), ...fields }),
   });
+};
 export const transferPause = (): Promise<TransferStatus> => call("transfer_pause");
 export const transferResume = (): Promise<TransferStatus> => call("transfer_resume");
+/** Give the running or waiting transfer up; what was moved stays moved. */
+export const transferCancel = (): Promise<TransferStatus> => call("transfer_cancel");
 export const transferReset = (): Promise<TransferStatus> => call("transfer_reset");
 export const transferStatus = (): Promise<TransferStatus> => call("transfer_status");
 /** The activity events after `since` (0 for all kept), with the link state; the status bar polls it. */

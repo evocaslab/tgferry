@@ -24,4 +24,8 @@ expected: number | null,
 /**
  * Why it failed.
  */
-message: string | null, };
+message: string | null,
+/**
+ * While a running count waits for Telegram: when the wait ends (Unix ms).
+ */
+resume_at_ms: number | null, };

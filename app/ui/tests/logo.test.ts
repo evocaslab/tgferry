@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 
 // Vitest runs in app/ui. The UI keeps a copy of the master logo (the bundler cannot import from outside the UI
 // folder); it must not drift.
-const master = (): string => readFileSync(resolve(process.cwd(), "../../assets/logo.svg"), "utf8");
+const master = (): string => readFileSync(resolve(process.cwd(), "../../brand/logo.svg"), "utf8");
 const copy = (): string => readFileSync(resolve(process.cwd(), "src/assets/logo.svg"), "utf8");
 
 describe("logo", () => {
-  it("the UI copy is the master assets/logo.svg", () => {
+  it("the UI copy is the master brand/logo.svg", () => {
     expect(copy()).toBe(master());
   });
 

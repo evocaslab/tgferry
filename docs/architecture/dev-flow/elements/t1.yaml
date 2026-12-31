@@ -1,0 +1,7 @@
+id: t1
+kind: container
+name: "T1 local gate: just q-check (fmt, clippy, tests, types, UI check)"
+parent: tgferry
+tech: "just"
+sources:
+  - {kind: file, ref: just/quality.just}

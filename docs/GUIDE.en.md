@@ -41,27 +41,35 @@ again, and switch off any VPN.
 
 1. Open the Transfer screen. Step 1: pick the chat to move FROM. Your recent chats show at once; to find another one,
    type a part of its title, an @username, a t.me link or an id, and wait a moment. Step 2: pick the chat to move TO
-   (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. The star at the end of a row pins that chat to the top of both lists.
-2. Step 3: tick what to move: text, photos, videos, files and so on. Nothing is ticked at first: tick the types you need, or press "Select all" (or "Clear all"). The choice is
+   (a chat of the same account, for example Saved Messages) the same way. "Change" picks another chat. Chats pinned in Telegram come first, marked "pinned in Telegram". The star at the end of a row is tgferry's own: a starred chat comes next in both lists, even an old one, so both kinds are one click away. The chats of the last transfer are picked
+   again by themselves while they are among your recent chats.
+2. Step 3: tick what to move: text, photos, videos, files and so on. Every type is ticked at first: untick what you do not need, or press "Clear all" (or "Select all"). The choice is
    remembered for next time.
 3. Look at the preview: how many messages will move. Nothing moves yet.
-4. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
-   moved twice.
-   For a very big chat, fill in "Page size" (messages per page) or "Search in captions": the app then works
-   page by page and remembers where it stopped; "Start from the beginning" ignores that place.
-5. "Delete the moved messages from the source chat" is off by default. If you turn it on, the app asks you to confirm
+4. A very big chat (tens of thousands of messages): fill in "Page size" and/or "Search text" under "Big chat". The app
+   then reads the chat one page at a time instead of all at once, moves only the messages whose text or caption
+   contains the search text, and remembers where it stopped, so a stopped run goes on from there. "Start from the
+   oldest message" ignores that memory (what is already moved is still skipped). The message and size limits do not
+   work together with these two fields. The app shows the saved position.
+   "Page size" (500 if empty) is the size of one part; the status shows the part. A message that cannot be copied is
+   listed as failed and tried again next time; a part that cannot be read stops the run, which goes on from there.
+5. Press Start. Messages move in their original order. Pause and Resume work at any time; the same message is never
+   moved twice. While it runs you see the count done, each type's count, the speed over the last minute and the time
+   left (a page-by-page run shows no time left: it does not know the total yet).
+6. "Delete the moved messages from the source chat" is off by default. If you turn it on, the app asks you to confirm
    the count first. Deleting cannot be undone.
 
 ## Something went wrong {#problems}
 
 - "Wrong code": the code is old or mistyped. Ask for a new one.
 - "Wrong password": check the two-step password and try again.
-- "Wait": Telegram asked the app to slow down. The app waits and goes on. If the wait is long, come back later and
-  press Resume.
+- "Waiting for Telegram": Telegram asked the app to slow down. It shows how long is left and continues by itself
+  while open. You can pause or cancel, or untick "Continue by itself". "Your account is at risk" (3 waits in an hour,
+  or one over 15 minutes): the transfer goes on, but it is safer to pause it and try again some hours later.
 - A chat does not allow forwarding: the app copies the messages instead, which is slower.
-- The app closed in the middle: open it again and press Resume.
-- No chats show in the picker: log in first. A chat you cannot find: type at least 2 letters of its title, or its
-  @username or t.me link.
+- The app closed in the middle (or crashed), or you paused: open it again and press Resume (it never starts by itself; copied items are not sent twice). A saved request that cannot be read is kept aside and you start again.
+- An album arrived only in part ("partial" in the report): the app does not send it again. Forward the rest yourself.
+- No chats in the picker: log in first. To find a chat, type 2 letters of its title, its @username or its t.me link.
 
 ## Your data {#data}
 

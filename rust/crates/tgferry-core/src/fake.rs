@@ -2,6 +2,7 @@
 //! CLI's `--demo` and the app's demo mode.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -14,7 +15,8 @@ use crate::model::{
     is_member,
 };
 use crate::overview::{ChatCounts, HistoryPage};
-use crate::traits::{Account, CallResult, TransferError, page_of};
+use crate::traits::{Account, CallResult, FileBytes, SendId, TransferError, page_of};
+use crate::transfer::Control;
 
 /// A fake login: any phone with 5 or more characters; code `00000` is wrong, code `22222` asks for the 2FA password,
 /// which is `demo`; every other code logs in.
@@ -56,7 +58,7 @@ impl Login for DemoLogin {
         if self.step != LoginStep::NeedPassword {
             return Err(TransferError::Fatal("no password was requested".to_owned()));
         }
-        // bulwark:ignore rust-password-compare the offline demo fake documents "demo" as its 2FA password; no real account
+        // omma:ignore rust-password-compare the offline demo fake documents "demo" as its 2FA password; no real account
         if password != "demo" {
             return Err(TransferError::Fatal("PASSWORD_HASH_INVALID".to_owned()));
         }
@@ -148,6 +150,26 @@ pub struct FakeAccount {
     pub messages: BTreeMap<ChatId, Vec<Message>>,
     /// Failures handed out by the next calls (one per call, front first), whatever the call.
     pub script: VecDeque<TransferError>,
+    /// One flood wait of `.1` seconds, handed out by the first call after `.0` sends were accepted.
+    pub flood_after: Option<(usize, u32)>,
+    /// Failures handed out by the next [`Account::messages_page`] calls only.
+    pub search_script: VecDeque<TransferError>,
+    /// Failures handed out by the next [`Account::history_page`] calls only.
+    pub history_script: VecDeque<TransferError>,
+    /// Forwarding any of these messages fails: it cannot be copied.
+    pub unforwardable: BTreeSet<MessageId>,
+    /// Tell byte progress (half, then all) of each download and upload.
+    pub report_bytes: bool,
+    /// Ask this control to stop while a single copy's send is running: the user presses when it is too late.
+    pub press_in_send: Option<Arc<Control>>,
+    /// Accept this many of the next sends but lose the answer: the caller sees a temporary failure.
+    pub lost_replies: usize,
+    /// After a lost answer the connection is gone for this many calls.
+    pub offline_after_loss: u32,
+    /// The next forward of several messages delivers this many fewer (the last ones), then this is 0 again.
+    pub drop_from_forwards: usize,
+    /// The send ids seen so far: a repeated one delivers nothing, as on Telegram.
+    pub seen: BTreeSet<SendId>,
     /// Sends the account accepted.
     pub sent: Vec<Sent>,
     /// Chats whose forward is refused (as `restrict saving content` does).
@@ -161,6 +183,9 @@ pub struct FakeAccount {
     pub reads: Arc<AtomicUsize>,
     /// How long each [`Account::history_page`] takes (a slow chat for tests of a walk that runs a while).
     pub page_delay: Duration,
+    /// How long each item of a counted read ([`Account::chats_watched`], [`Account::recent_messages_watched`]) takes,
+    /// so a test sees the count grow and can stop it.
+    pub count_delay: Duration,
 }
 
 /// How many times each listing call reached the fake account.
@@ -226,8 +251,19 @@ impl FakeAccount {
             content,
             member: true,
             deleted: false,
+            pinned: false,
         });
         self.messages.insert(id, items);
+    }
+
+    /// Pin chat `id` as Telegram does: marked, and listed after the chats pinned before it, ahead of all others.
+    pub fn pin(&mut self, id: ChatId) {
+        if let Some(at) = self.chats.iter().position(|c| c.id == id) {
+            let mut chat = self.chats.remove(at);
+            chat.pinned = true;
+            let to = self.chats.iter().take_while(|c| c.pinned).count();
+            self.chats.insert(to, chat);
+        }
     }
 
     /// Append an album of `count` photos that share `group` to chat `id` (ids and dates continue the history), the
@@ -343,7 +379,33 @@ impl FakeAccount {
     }
 
     fn scripted(&mut self) -> CallResult<()> {
+        if let Some((_, seconds)) = self
+            .flood_after
+            .take_if(|(after, _)| self.sent.len() >= *after)
+        {
+            return Err(TransferError::FloodWait { seconds });
+        }
         self.script.pop_front().map_or(Ok(()), Err)
+    }
+
+    /// Remember `sends`; whether any of them was seen before.
+    fn repeated(&mut self, sends: &[SendId]) -> bool {
+        let before = self.seen.len();
+        self.seen.extend(sends);
+        self.seen.len() < before + sends.len()
+    }
+
+    /// The answer to a send that was accepted.
+    fn answer(&mut self) -> CallResult<()> {
+        if self.lost_replies == 0 {
+            return Ok(());
+        }
+        self.lost_replies -= 1;
+        let lost = || TransferError::Transient("the answer was lost".to_owned());
+        for _ in 0..self.offline_after_loss {
+            self.script.push_back(lost());
+        }
+        Err(lost())
     }
 }
 
@@ -352,6 +414,26 @@ impl Account for FakeAccount {
         self.calls.chats += 1;
         self.scripted()?;
         Ok(self.chats.clone())
+    }
+
+    fn chats_watched(
+        &mut self,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<ChatInfo>> {
+        let chats = self.chats()?;
+        tell_counts(chats.len(), self.count_delay, watch)?;
+        Ok(chats)
+    }
+
+    fn recent_messages_watched(
+        &mut self,
+        chat: ChatId,
+        limit: usize,
+        watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+    ) -> CallResult<Vec<Message>> {
+        let read = self.recent_messages(chat, limit)?;
+        tell_counts(read.len(), self.count_delay, watch)?;
+        Ok(read)
     }
 
     fn recent_chats(&mut self, limit: usize) -> CallResult<Vec<ChatInfo>> {
@@ -419,6 +501,7 @@ impl Account for FakeAccount {
         if !self.page_delay.is_zero() {
             std::thread::sleep(self.page_delay);
         }
+        self.history_script.pop_front().map_or(Ok(()), Err)?;
         self.scripted()?;
         let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         Ok(page_of(history, before, limit))
@@ -432,6 +515,7 @@ impl Account for FakeAccount {
         limit: usize,
     ) -> CallResult<MessagePage> {
         self.calls.search_pages += 1;
+        self.search_script.pop_front().map_or(Ok(()), Err)?;
         self.scripted()?;
         let history = self.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         Ok(page_after(history, query, after, limit))
@@ -453,16 +537,83 @@ impl Account for FakeAccount {
         Ok(vec![0; usize::try_from(message.size).unwrap_or(0)])
     }
 
-    fn forward(&mut self, from: ChatId, messages: &[MessageId], to: ChatId) -> CallResult<()> {
+    fn download_watched(
+        &mut self,
+        message: &Message,
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+    ) -> CallResult<Vec<u8>> {
+        let data = self.download(message)?;
+        if self.report_bytes {
+            tell_halves(false, message.size, watch)?;
+        }
+        Ok(data)
+    }
+
+    fn send_copy_watched(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+    ) -> CallResult<()> {
+        if self.report_bytes {
+            tell_halves(true, message.size, watch)?;
+        }
+        self.send_copy(message, data, send, to)
+    }
+
+    fn send_album_watched(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+        watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+    ) -> CallResult<()> {
+        if self.report_bytes {
+            for (message, _) in items {
+                tell_halves(true, message.size, watch)?;
+            }
+        }
+        self.send_album(items, sends, to)
+    }
+
+    fn forward(
+        &mut self,
+        from: ChatId,
+        messages: &[MessageId],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         self.scripted()?;
+        if messages.iter().any(|m| self.unforwardable.contains(m)) {
+            return Err(TransferError::Unsupported("poll".into()));
+        }
         if self.forward_refused.contains(&from) {
             return Err(TransferError::ForwardRestricted);
         }
+        if self.repeated(sends) {
+            return if sends.len() == 1 {
+                Ok(())
+            } else {
+                Err(TransferError::Partial("sent before".to_owned()))
+            };
+        }
+        let missing = if messages.len() > 1 {
+            std::mem::take(&mut self.drop_from_forwards)
+        } else {
+            0
+        };
+        let arrived = messages.len().saturating_sub(missing);
         self.sent.push(Sent::Forwarded {
             from,
-            messages: messages.to_vec(),
+            messages: messages.iter().take(arrived).copied().collect(),
             to,
         });
+        self.answer()?;
+        if missing > 0 {
+            return Err(TransferError::Partial(format!("{missing} missing")));
+        }
         Ok(())
     }
 
@@ -483,24 +634,44 @@ impl Account for FakeAccount {
         Ok(())
     }
 
-    fn send_copy(&mut self, message: &Message, data: Vec<u8>, to: ChatId) -> CallResult<()> {
+    fn send_copy(
+        &mut self,
+        message: &Message,
+        data: Vec<u8>,
+        send: SendId,
+        to: ChatId,
+    ) -> CallResult<()> {
         self.scripted()?;
+        if let Some(control) = &self.press_in_send {
+            control.request_stop();
+        }
+        if self.repeated(&[send]) {
+            return Ok(());
+        }
         self.sent.push(Sent::Copied {
             chat: message.chat,
             message: message.id,
             len: data.len(),
             to,
         });
-        Ok(())
+        self.answer()
     }
 
-    fn send_album(&mut self, items: &[(Message, Vec<u8>)], to: ChatId) -> CallResult<()> {
+    fn send_album(
+        &mut self,
+        items: &[(Message, Vec<u8>)],
+        sends: &[SendId],
+        to: ChatId,
+    ) -> CallResult<()> {
         self.scripted()?;
         if items.len() < 2 || items.len() > ALBUM_MAX {
             return Err(TransferError::Unsupported(format!(
                 "an album holds 2 to {ALBUM_MAX} items, not {}",
                 items.len()
             )));
+        }
+        if self.repeated(sends) {
+            return Ok(());
         }
         self.sent.push(Sent::Album {
             to,
@@ -514,6 +685,42 @@ impl Account for FakeAccount {
                 })
                 .collect(),
         });
-        Ok(())
+        self.answer()
     }
+}
+
+/// Byte progress as a fake tells it; ends at the half the watcher breaks on.
+fn tell_halves(
+    upload: bool,
+    total: u64,
+    watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
+) -> CallResult<()> {
+    for done in [total / 2, total] {
+        let now = FileBytes {
+            upload,
+            done,
+            total,
+        };
+        if watch(now).is_break() {
+            return Err(TransferError::Cancelled);
+        }
+    }
+    Ok(())
+}
+
+/// A listing's count as a fake tells it: one by one.
+fn tell_counts(
+    count: usize,
+    delay: Duration,
+    watch: &mut dyn FnMut(usize) -> ControlFlow<()>,
+) -> CallResult<()> {
+    for read in 1..=count {
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        if watch(read).is_break() {
+            return Err(TransferError::Cancelled);
+        }
+    }
+    Ok(())
 }

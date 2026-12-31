@@ -45,8 +45,18 @@ fn git_commit() -> Option<String> {
     Some(text.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
+/// The commit of a crate taken from crates.io: `cargo package` records it in `.cargo_vcs_info.json`. Read before git,
+/// which in the registry folder would answer for whatever repository happens to surround it.
+fn packaged_commit() -> Option<String> {
+    let dir = std::env::var("CARGO_MANIFEST_DIR").ok()?;
+    let text = std::fs::read_to_string(Path::new(&dir).join(".cargo_vcs_info.json")).ok()?;
+    let value = text.split_once("\"sha1\"")?.1.split('"').nth(1)?;
+    Some(value.chars().take(7).collect()).filter(|v: &String| !v.is_empty())
+}
+
 fn main() {
     let commit = env_nonempty("TGFERRY_COMMIT")
+        .or_else(packaged_commit)
         .or_else(git_commit)
         .unwrap_or_else(|| "unknown".to_owned());
     let date = env_nonempty("TGFERRY_BUILD_DATE").unwrap_or_else(|| {

@@ -110,11 +110,29 @@ pub const COMMANDS: &[Command] = &[
     cmd!("preview", "PreviewRequest", "PreviewInfo", |app, v| {
         to_json(app.preview(&args(v)?)?)
     }),
+    cmd!("preview_wait", "void", "PreviewWait", |app, _v| {
+        to_json(app.preview_wait()?)
+    }),
+    cmd!("preview_cancel", "void", "PreviewWait", |app, _v| {
+        to_json(app.preview_cancel()?)
+    }),
     cmd!("plan_list", "PreviewRequest", "PlanList", |app, v| {
         to_json(app.plan_list(&args(v)?)?)
     }),
+    cmd!(
+        "saved_position",
+        "PositionRequest",
+        "SavedPosition",
+        |app, v| { to_json(app.saved_position(&args(v)?)?) }
+    ),
     cmd!("count_start", "CountRequest", "CountStatus", |app, v| {
         to_json(app.count_start(&args(v)?)?)
+    }),
+    cmd!("delete_status", "void", "DeleteStatus", |app, _v| {
+        to_json(app.delete_status()?)
+    }),
+    cmd!("delete_cancel", "void", "DeleteStatus", |app, _v| {
+        to_json(app.delete_cancel()?)
     }),
     cmd!("count_status", "void", "CountStatus", |app, _v| {
         to_json(app.count_status()?)
@@ -139,6 +157,9 @@ pub const COMMANDS: &[Command] = &[
     }),
     cmd!("transfer_resume", "void", "TransferStatus", |app, _v| {
         to_json(app.transfer_resume()?)
+    }),
+    cmd!("transfer_cancel", "void", "TransferStatus", |app, _v| {
+        to_json(app.transfer_cancel()?)
     }),
     cmd!("transfer_reset", "void", "TransferStatus", |app, _v| {
         to_json(app.transfer_reset()?)

@@ -14,15 +14,19 @@ import type { CredentialsSave } from "./CredentialsSave";
 import type { DeleteInfo } from "./DeleteInfo";
 import type { DeleteRequest } from "./DeleteRequest";
 import type { DeleteResult } from "./DeleteResult";
+import type { DeleteStatus } from "./DeleteStatus";
 import type { LangArg } from "./LangArg";
 import type { LoginPhone } from "./LoginPhone";
 import type { LoginSecret } from "./LoginSecret";
 import type { MarkdownPage } from "./MarkdownPage";
 import type { PlanList } from "./PlanList";
+import type { PositionRequest } from "./PositionRequest";
 import type { PreviewInfo } from "./PreviewInfo";
 import type { PreviewRequest } from "./PreviewRequest";
+import type { PreviewWait } from "./PreviewWait";
 import type { ReportSaveRequest } from "./ReportSaveRequest";
 import type { ReportSaved } from "./ReportSaved";
+import type { SavedPosition } from "./SavedPosition";
 import type { SettingsInfo } from "./SettingsInfo";
 import type { TextTable } from "./TextTable";
 import type { TransferRequest } from "./TransferRequest";
@@ -46,14 +50,20 @@ export interface CommandMap {
   delete_run: { args: DeleteRequest; returns: DeleteResult };
   chat_overview: { args: ChatOverviewRequest; returns: ChatOverview };
   preview: { args: PreviewRequest; returns: PreviewInfo };
+  preview_wait: { args: void; returns: PreviewWait };
+  preview_cancel: { args: void; returns: PreviewWait };
   plan_list: { args: PreviewRequest; returns: PlanList };
+  saved_position: { args: PositionRequest; returns: SavedPosition };
   count_start: { args: CountRequest; returns: CountStatus };
+  delete_status: { args: void; returns: DeleteStatus };
+  delete_cancel: { args: void; returns: DeleteStatus };
   count_status: { args: void; returns: CountStatus };
   count_cancel: { args: void; returns: CountStatus };
   report_save: { args: ReportSaveRequest; returns: ReportSaved };
   transfer_start: { args: TransferRequest; returns: TransferStatus };
   transfer_pause: { args: void; returns: TransferStatus };
   transfer_resume: { args: void; returns: TransferStatus };
+  transfer_cancel: { args: void; returns: TransferStatus };
   transfer_reset: { args: void; returns: TransferStatus };
   transfer_status: { args: void; returns: TransferStatus };
   activity: { args: ActivitySince; returns: ActivityPage };
@@ -79,14 +89,20 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   "delete_run",
   "chat_overview",
   "preview",
+  "preview_wait",
+  "preview_cancel",
   "plan_list",
+  "saved_position",
   "count_start",
+  "delete_status",
+  "delete_cancel",
   "count_status",
   "count_cancel",
   "report_save",
   "transfer_start",
   "transfer_pause",
   "transfer_resume",
+  "transfer_cancel",
   "transfer_reset",
   "transfer_status",
   "activity",

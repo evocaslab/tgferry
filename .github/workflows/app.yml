@@ -11,8 +11,8 @@
 # Caches: a v* tag run restores no cache (rust-cache lookup-only) and the pnpm store is never cached, so a release is
 # built from a clean state (zizmor cache-poisoning).
 # Only two jobs need GitHub-hosted runners:
-#   bundle-windows  v* tags, and dispatch with `windows: true`; best effort (continue-on-error) while the organization
-#                   has no hosted minutes: a release without the Windows archive still publishes the Linux one
+#   bundle-windows  v* tags, and dispatch with `windows: true`; its failure fails the run (best effort only in a private
+#                   copy, which may have no hosted minutes). The release publishes the Linux archive either way
 #   docker-check    dispatch with `docker: true` only (it needs Docker; locally: `just app-bundle-docker-check`)
 #
 # Releases happen on their own (job auto-release): a green push to main that changed the app since the last v* tag
@@ -59,28 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: rust
-          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
-        with:
-          tool: just
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 12
-          package_json_file: app/ui/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Install the UI packages
-        run: just app-install
-      - name: Gate (fmt, clippy, tests, generated types, UI checks)
-        run: just q-check
+      - uses: ./.github/actions/gate # zizmor: ignore[self-repository] the ./ form works on every runner
 
   # The Linux archive: pushes to main (`just app-fetch-linux` reads it), v* tags and dispatch.
   bundle-linux:
@@ -114,14 +93,13 @@ jobs:
             rust
             app/src-tauri
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: just,tauri-cli@2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12
           package_json_file: app/ui/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -144,9 +122,9 @@ jobs:
   bundle-windows:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.windows
     runs-on: windows-latest
-    # Best effort while the organization has no hosted minutes: a refused or failed job does not fail the run, and the
-    # release publishes whatever archives exist (the Linux one is required).
-    continue-on-error: true
+    # A public repository has free hosted minutes, so a failure here fails the run; the release still publishes the
+    # Linux archive (job release). A private copy may have no hosted minutes: there it stays best effort.
+    continue-on-error: ${{ github.event.repository.private }}
     timeout-minutes: 60
     defaults:
       run:
@@ -164,14 +142,13 @@ jobs:
             rust
             app/src-tauri
           lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: just,tauri-cli@2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12
           package_json_file: app/ui/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -243,9 +220,11 @@ jobs:
             exit 0
           fi
           last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
-          # What the archives are built from: the Rust code, the app, the texts, the guides and the bundle script.
-          if [ -n "$last" ] && git diff --quiet "$last" "$SHA" -- rust app assets docs/GUIDE.md docs/GUIDE.en.md \
-            scripts/app-bundle.sh; then
+          # Release only when the shipped app changed: build settings and dev dependencies alone do not count, the
+          # Rust lock file does (the rule is in the header of scripts/app-release.sh, command `changed`).
+          changed=yes
+          if [ -n "$last" ]; then changed="$(scripts/app-release.sh changed "$last" "$SHA")"; fi
+          if [ "$changed" = no ]; then
             echo "::notice::No app change since $last: no release."
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -278,8 +257,8 @@ jobs:
           GH_BIN: ${{ steps.gh.outputs.bin }}
         run: '"$GH_BIN" workflow run app.yml --ref "$TAG"'
 
-  # On a v* tag: publish the archives. The Linux archive is required; the Windows one is attached when its best-effort
-  # job produced it.
+  # On a v* tag: publish the archives. The Linux archive is required; the Windows one is attached when its job produced
+  # it (a failed Windows job turns the run red but does not hold the Linux release back).
   release:
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v')
@@ -315,7 +294,7 @@ jobs:
           done
           ls tgferry-*-linux-x86_64.tar.gz >/dev/null
           if ! ls tgferry-*-windows-x86_64.zip >/dev/null 2>&1; then
-            echo "::warning::No Windows archive (the best-effort Windows job did not produce one): Linux only."
+            echo "::warning::No Windows archive (the Windows job did not produce one): Linux only."
           fi
           echo "$n archives checked"
       # Build provenance (SLSA, Sigstore) per archive; check with `gh attestation verify <file> --repo <owner/repo>`.

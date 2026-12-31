@@ -50,6 +50,10 @@ pub enum ErrorCode {
     NotFinished,
     /// The count the user confirmed is not the number of messages that would be deleted now.
     ConfirmMismatch,
+    /// The user stopped the step before it changed anything.
+    Stopped,
+    /// The user stopped a read (listing every chat, the destination's newest messages).
+    ReadStopped,
     /// The real Telegram client is not built in yet (only the demo works).
     NotImplemented,
     /// Telegram refused the call (wrong code or password, banned, flood wait); `message` has the detail.
@@ -70,6 +74,10 @@ pub struct ApiError {
     pub code: ErrorCode,
     /// English detail, shown as "details". Never contains a secret.
     pub message: String,
+    /// The seconds Telegram asked to wait, for a resume to count them down; never sent to the UI.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub wait_seconds: Option<u32>,
 }
 
 impl ApiError {
@@ -79,6 +87,7 @@ impl ApiError {
         Self {
             code,
             message: message.into(),
+            wait_seconds: None,
         }
     }
 }
@@ -248,6 +257,8 @@ pub struct ChatRow {
     pub member: bool,
     /// A person whose account is deleted: a source (its history is still there), never a destination.
     pub deleted: bool,
+    /// Pinned in Telegram itself (not the app's star).
+    pub pinned: bool,
 }
 
 /// What a chat picker's search box holds: part of a title, an `@username`, a `t.me` link or an id; empty for the
@@ -261,6 +272,10 @@ pub struct ChatQuery {
     #[serde(default)]
     #[ts(optional)]
     pub all: Option<bool>,
+    /// The chats starred in the app: the recent list (an empty query) also holds those it does not show.
+    #[serde(default)]
+    #[ts(optional)]
+    pub starred: Option<Vec<i64>>,
 }
 
 /// How a picker answer was found.
@@ -288,6 +303,9 @@ pub struct ChatSearchResult {
     pub min_query: u32,
     /// Every dialog of the account is listed and searched (after a query with `all`), not only the recent ones.
     pub every_dialog: bool,
+    /// A starred chat is older than the recent list and every chat was never listed for it: a query with `all`
+    /// brings it.
+    pub starred_missing: bool,
 }
 
 /// Settings the user may change in the window.
@@ -304,6 +322,20 @@ pub struct DeleteInfo {
     pub title: String,
     /// Messages verified as moved that are still in the source chat.
     pub count: u32,
+}
+
+/// How far a delete check or a deletion is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DeleteStatus {
+    /// While the source chat is read: messages read so far.
+    pub reading: Option<u32>,
+    /// Messages to delete (0 until the deletion starts).
+    pub total: u32,
+    /// Messages deleted so far.
+    pub deleted: u32,
+    /// While the check sits out a flood wait of Telegram: when it ends (Unix ms).
+    #[ts(type = "number | null")]
+    pub resume_at_ms: Option<i64>,
 }
 
 /// Confirm the deletion: the count that was shown must still be the count.
@@ -392,6 +424,21 @@ pub struct CountStatus {
     pub expected: Option<u32>,
     /// Why it failed.
     pub message: Option<String>,
+    /// While a running count waits for Telegram: when the wait ends (Unix ms).
+    #[ts(type = "number | null")]
+    pub resume_at_ms: Option<i64>,
+}
+
+/// How a read outside a transfer (a search, a preview, the list) is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PreviewWait {
+    /// When the flood wait ends (Unix ms); none when no preview waits.
+    #[ts(type = "number | null")]
+    pub resume_at_ms: Option<i64>,
+    /// While every chat of the account is listed: chats listed so far.
+    pub listed: Option<u32>,
+    /// While the destination's newest messages are read: messages read so far.
+    pub destination: Option<u32>,
 }
 
 /// Ask for the quick look at one chat.
@@ -514,6 +561,51 @@ pub struct PlanList {
     pub complete: bool,
 }
 
+/// Which saved position to look up: the chats and the selection a run would use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PositionRequest {
+    /// Source chat id.
+    pub from: i64,
+    /// Destination chat id.
+    pub to: i64,
+    /// The ticked content types.
+    pub kinds: Vec<ContentType>,
+    /// The dates (the limits do not count: a page-by-page run takes none).
+    #[serde(default, flatten)]
+    #[ts(flatten)]
+    pub range: RangeRequest,
+    /// The search text.
+    #[serde(default)]
+    #[ts(optional)]
+    pub search: Option<String>,
+}
+
+/// Whether a position is saved for the chosen chats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionKind {
+    /// No position is saved.
+    None,
+    /// Saved for these types, dates and search: a page-by-page run goes on after it.
+    ThisChoice,
+    /// Saved for other types, dates or search: this choice starts from the oldest message.
+    OtherChoice,
+}
+
+/// What is saved for one source and destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedPosition {
+    /// Whether a position exists.
+    pub kind: PositionKind,
+    /// The last handled message id (`this_choice` only).
+    pub after: Option<i32>,
+    /// Messages of the source already moved to the destination.
+    pub moved: u32,
+    /// When the progress was last saved (Unix ms); none when nothing is saved.
+    #[ts(type = "number | null")]
+    pub saved_at_ms: Option<i64>,
+}
+
 /// Save the report of the last ended transfer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReportSaveRequest {
@@ -543,25 +635,35 @@ pub struct TransferRequest {
     #[serde(default, flatten)]
     #[ts(flatten)]
     pub range: RangeRequest,
-    /// Copy a big chat page by page: matches read and moved per page (at least 20), a cursor saved after each page.
-    /// Absent (with no `search`): the whole plan is made first. The count and size limits do not apply to pages.
+    /// Big chats: read the source this many matches at a time (at least 20) and keep a resume cursor. Not with
+    /// `max_messages` or `max_bytes`; `search` alone turns it on with the default page.
     #[serde(default)]
     #[ts(optional)]
     pub page_size: Option<u32>,
-    /// Move only the messages whose caption contains this text (case ignored); copies by pages like `page_size`.
+    /// Only messages whose caption or text contains this (case ignored); turns the paged mode on.
     #[serde(default)]
     #[ts(optional)]
     pub search: Option<String>,
-    /// Ignore the saved cursor of a paged copy and start from the oldest message (what is moved stays skipped).
+    /// Paged mode: ignore the saved cursor and read from the oldest message.
     #[serde(default)]
     #[ts(optional)]
     pub restart: Option<bool>,
+    /// Sit out Telegram's waits and go on without a click (on when not given).
+    #[serde(default)]
+    #[ts(optional)]
+    pub auto_continue: Option<bool>,
 }
 
 impl TransferRequest {
-    /// The copy runs by pages: a page size or a search text is given.
+    /// Whether a wait Telegram asks for is sat out and the transfer goes on by itself.
     #[must_use]
-    pub fn is_paged(&self) -> bool {
+    pub fn continues(&self) -> bool {
+        self.auto_continue.unwrap_or(true)
+    }
+
+    /// Whether the source is read by pages (a page size or a search is set).
+    #[must_use]
+    pub fn paged(&self) -> bool {
         self.page_size.is_some() || self.search.as_deref().is_some_and(|t| !t.trim().is_empty())
     }
 }
@@ -576,7 +678,9 @@ pub enum TransferState {
     Running,
     /// Stopped on request; resume continues.
     Paused,
-    /// Telegram asked for a long wait; resume later.
+    /// Telegram asked to wait; the transfer goes on by itself at `resume_at_ms`.
+    Waiting,
+    /// Telegram asked to wait and the transfer will not go on by itself: resume it.
     FloodWait,
     /// Every item handled.
     Finished,
@@ -599,24 +703,70 @@ pub struct TransferStatus {
     pub reuploaded: u32,
     /// Failed for good.
     pub failed: u32,
-    /// Left out of the plan: the file expired, or the same file was already planned or moved.
-    pub skipped: u32,
+    /// Left out of the plan: the same file was already planned from the source.
+    pub skipped_repeated: u32,
+    /// Left out of the plan: the file expired.
+    pub skipped_expired: u32,
+    /// Left out of the plan: the destination already has it.
+    pub skipped_present: u32,
     /// Items an earlier run had already moved.
     pub already_done: u32,
     /// Bytes of the items handled so far (all runs).
     pub bytes_done: u64,
     /// Bytes of the whole plan.
     pub bytes_total: u64,
+    /// The file being fetched or sent right now, when the client can tell.
+    pub file: Option<FileProgress>,
     /// Seconds since this run started moving.
     pub elapsed_seconds: u32,
     /// Bytes per second of this run (0 until the first item).
     pub speed_bps: u64,
     /// Estimated seconds left, once the speed is known.
     pub eta_seconds: Option<u32>,
-    /// Seconds Telegram asked to wait (state `flood_wait`).
+    /// Seconds Telegram asked to wait (states `waiting` and `flood_wait`).
     pub wait_seconds: Option<u32>,
+    /// When that wait ends (Unix ms); nothing is asked of Telegram for this transfer before it.
+    pub resume_at_ms: Option<i64>,
+    /// While the source chat is being read, before anything is sent: messages read so far.
+    pub reading: Option<u32>,
+    /// The page of the source a page-by-page run is reading right now, from 1; nothing of it is sent before it is read.
+    pub reading_page: Option<u32>,
+    /// While the destination's newest messages are read for files it already holds: messages read so far.
+    pub reading_destination: Option<u32>,
     /// English detail of a failure.
     pub message: Option<String>,
+    /// Messages done and planned per content type (empty before anything is planned).
+    pub kinds: Vec<KindProgress>,
+    /// The page being moved in a page-by-page run, from 1.
+    pub chunk: Option<u32>,
+    /// About how many pages that run has; `None` when the chat's counters cannot tell.
+    pub chunks: Option<u32>,
+    /// Waits Telegram asked for in the last hour.
+    pub waits_last_hour: u32,
+    /// Those waits are repeated or long enough to warn that the account is at risk.
+    pub at_risk: bool,
+}
+
+/// How far the bytes of the file being moved are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileProgress {
+    /// Sending to the destination; `false` while fetching from the source.
+    pub uploading: bool,
+    /// Bytes moved so far.
+    pub done: u64,
+    /// Bytes of the file (0 when unknown).
+    pub total: u64,
+}
+
+/// How far one content type is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct KindProgress {
+    /// Content type.
+    pub kind: ContentType,
+    /// Messages moved, now or earlier.
+    pub done: u32,
+    /// Messages planned.
+    pub total: u32,
 }
 
 /// The folders of the app.

@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ContentKind, Message, MessageId};
-use crate::traits::{Account, CallResult};
+use crate::backoff::{self, Policy, Sleeper};
+use crate::model::{ChatId, ContentKind, Message, MessageId};
+use crate::traits::{Account, CallResult, TransferError};
 
 /// How many of the newest messages the overview shows.
 pub const PEEK_LIMIT: usize = 5;
@@ -183,6 +184,42 @@ pub fn read_within(
         messages: newest_first,
         complete,
     })
+}
+
+/// The whole history of `chat`, oldest first, read page by page so the user sees it grow and can stop it. `step` gets
+/// the number of messages read so far before every page; `false` stops the read (`None`). A wait or a network error
+/// repeats only the page it hit.
+///
+/// # Errors
+/// Whatever [`Account::history_page`] still fails with after the retries of `policy`.
+pub fn read_all(
+    account: &mut dyn Account,
+    chat: ChatId,
+    policy: &Policy,
+    sleeper: &mut dyn Sleeper,
+    step: &mut dyn FnMut(usize) -> bool,
+) -> CallResult<Option<Vec<Message>>> {
+    let mut newest_first = Vec::new();
+    let mut before = None;
+    loop {
+        if sleeper.cancelled() || !step(newest_first.len()) {
+            return Ok(None);
+        }
+        let page =
+            match backoff::retry(policy, sleeper, || account.history_page(chat, before, PAGE)) {
+                // Stopped during the wait before a retry.
+                Err(TransferError::Cancelled) => return Ok(None),
+                page => page?,
+            };
+        newest_first.extend(page.messages);
+        match page.next {
+            None => break,
+            Some(next) => before = Some(next),
+        }
+    }
+    newest_first.reverse();
+    tracing::info!(chat, messages = newest_first.len(), "history read");
+    Ok(Some(newest_first))
 }
 
 #[cfg(test)]

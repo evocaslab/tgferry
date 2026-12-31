@@ -9,7 +9,8 @@ import { t } from "../i18n";
 import AppIcon, { type IconName } from "./AppIcon.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
-import { isPinned, pinnedFirst, togglePin } from "../pins";
+import ReadWait from "./ReadWait.vue";
+import { isStarred, pinnedThenStarred, starred, toggleStar } from "../pins";
 
 /** Wait this long after the last keystroke before asking the backend (FloodWait: no request per keystroke). */
 const DEBOUNCE_MS = 400;
@@ -25,6 +26,8 @@ const props = defineProps<{
   autofocus?: boolean;
   /** This picker chooses where to send: a deleted account (nothing can be sent to it) is shown but not picked. */
   destination?: boolean;
+  /** The chat picked last time: selected again if the first (recent) list holds it. */
+  remembered?: number | null;
 }>();
 const emit = defineEmits<{ "update:modelValue": [row: ChatRow | null] }>();
 
@@ -42,7 +45,7 @@ let sequence = 0;
 const hint = computed(() => t("picker.search"));
 const idLabel = computed(() => t("copy.chat_id"));
 const linkLabel = computed(() => t("copy.chat_link"));
-const shown = computed(() => pinnedFirst((result.value?.chats ?? []).filter((c) => c.id !== props.exclude)));
+const shown = computed(() => pinnedThenStarred((result.value?.chats ?? []).filter((c) => c.id !== props.exclude)));
 const heading = computed(() => {
   switch (result.value?.found_by) {
     case "recent":
@@ -64,8 +67,11 @@ async function search(text: string, all = false): Promise<void> {
   loading.value = true;
   error.value = null;
   try {
-    const answer = await chatSearch(q, all);
-    if (mine === sequence) result.value = answer;
+    const answer = await chatSearch(q, all, starred.value);
+    if (mine !== sequence) return;
+    result.value = answer;
+    // A starred chat older than the recent list: list every chat once, so it is here to click.
+    if (answer.starred_missing && !all) void search(text, true);
   } catch (e) {
     if (mine === sequence) {
       error.value = toApiError(e);
@@ -151,12 +157,21 @@ async function change(): Promise<void> {
 const KIND_ICONS: Record<string, IconName> = { private: "user", group: "users", channel: "megaphone", secret: "lock" };
 const kindIcon = (kind: string): IconName => KIND_ICONS[kind] ?? "users";
 
-const pinLabel = (c: ChatRow): string => (isPinned(c.id) ? t("picker.unpin", rowText(c)) : t("picker.pin", rowText(c)));
+const starLabel = (c: ChatRow): string => (isStarred(c.id) ? t("picker.unpin", rowText(c)) : t("picker.pin", rowText(c)));
 
 function rowText(c: ChatRow): string {
   const title = c.title || (c.deleted ? t("chats.deleted_title") : String(c.id));
   return c.username ? `${title} (@${c.username})` : title;
 }
+
+// Only the first answer counts, and only from the recent list: no extra request is made for a remembered chat.
+const stopRemembering = watch(result, (found) => {
+  if (!found) return;
+  void nextTick(() => stopRemembering());
+  if (props.modelValue !== null || query.value !== "") return;
+  const row = found.chats.find((c) => c.id === props.remembered && c.id !== props.exclude);
+  if (row && pickable(row)) emit("update:modelValue", row);
+});
 
 watch(query, (text) => {
   clearTimeout(timer);
@@ -216,6 +231,7 @@ onBeforeUnmount(() => clearTimeout(timer));
       <p :id="`${id}-heading`" class="muted picker-heading" role="status">
         {{ loading ? t("picker.searching") : heading }}
       </p>
+      <ReadWait :active="loading" />
       <ErrorBox v-if="error" :error="error" />
       <p v-else-if="result && shown.length === 0 && !loading" class="muted">{{ t("picker.empty") }}</p>
       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- one delegated arrow-key handler for the buttons inside; the list is not itself a control. Pinned by tests/chatPicker.test.ts and e2e/keyboard.spec.ts -->
@@ -239,6 +255,7 @@ onBeforeUnmount(() => clearTimeout(timer));
             <span class="row-text">
               {{ rowText(c) }}
               <span class="muted"> - {{ t(`chats.kind.${c.kind}`) }}</span>
+              <span v-if="c.pinned" class="muted telegram-pinned"> ({{ t("picker.telegram_pinned") }})</span>
               <span v-if="c.protected" class="muted"> ({{ t("chats.protected") }})</span>
               <span v-if="c.kind === 'secret'" class="muted"> ({{ t("chats.secret") }})</span>
               <span v-if="c.deleted" class="muted deleted"> ({{ t("chats.deleted", c.id) }})</span>
@@ -248,11 +265,11 @@ onBeforeUnmount(() => clearTimeout(timer));
           <button
             type="button"
             class="pin"
-            :class="{ on: isPinned(c.id) }"
-            :aria-pressed="isPinned(c.id)"
-            :aria-label="pinLabel(c)"
-            :title="pinLabel(c)"
-            @click="togglePin(c.id)"
+            :class="{ on: isStarred(c.id) }"
+            :aria-pressed="isStarred(c.id)"
+            :aria-label="starLabel(c)"
+            :title="starLabel(c)"
+            @click="toggleStar(c.id)"
           >
             <AppIcon name="star" />
           </button>

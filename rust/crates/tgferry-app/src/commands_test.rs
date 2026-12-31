@@ -209,7 +209,10 @@ fn the_preview_shows_counts_the_selection_and_the_mode() {
             json!({"from": from, "kinds": kinds, "copy_without_label": false}),
         )
     };
-    assert_eq!(bad(1, &[]), ErrorCode::NoKinds);
+    // Nothing ticked still answers the counts per type (the screen ticks from them); Start is what refuses it.
+    let none = preview(&app, 1, &[], false);
+    assert_eq!(field(&none, "selected"), json!(0));
+    assert_ne!(field(&none, "kinds"), json!([]));
     assert_eq!(bad(4, &["photo"]), ErrorCode::SecretChat);
     assert_eq!(bad(77, &["photo"]), ErrorCode::UnknownChat);
     assert_eq!(p["complete"], true);
@@ -259,6 +262,53 @@ fn count_until_done(app: &App) -> Vec<Value> {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Chats 20 and 21: the source holds two repeats of its first file, three expired messages and one the destination has.
+fn left_out_app(dir: &std::path::Path) -> App {
+    let factory: crate::session::Factory = Box::new(move |_| {
+        let mut fake = tgferry_core::fake::FakeAccount::demo();
+        for (id, title, messages) in [(20, "Source", 7), (21, "Destination", 1)] {
+            fake.add_chat(
+                id,
+                title,
+                tgferry_core::model::ChatKind::Group,
+                false,
+                messages,
+            );
+        }
+        let there = fake.messages[&21][0].unique_id.clone();
+        if let Some(source) = fake.messages.get_mut(&20) {
+            // Two repeats of the first file, three expired ones, one the destination has.
+            let first = source[0].unique_id.clone();
+            source[1].unique_id.clone_from(&first);
+            source[2].unique_id = first;
+            for message in &mut source[3..6] {
+                message.expired = true;
+            }
+            source[6].unique_id = there;
+        }
+        Ok(Box::new(crate::session::DemoSession::with_account(fake)))
+    });
+    App::with_factory(AppPaths::under(dir), factory, true, Duration::ZERO)
+}
+
+#[test]
+fn the_status_counts_each_reason_a_message_is_left_out_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = left_out_app(dir.path());
+    log_in(&app);
+    start(&app, 20, 21, &ALL);
+    app.wait_idle();
+    let s = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (
+            field(&s, "skipped_repeated"),
+            field(&s, "skipped_expired"),
+            field(&s, "skipped_present")
+        ),
+        (json!(2), json!(3), json!(1))
+    );
 }
 
 #[test]
@@ -552,6 +602,30 @@ fn a_report_is_saved_only_after_a_run_ended_under_a_plain_json_or_csv_name() {
 }
 
 #[test]
+fn a_page_by_page_run_keeps_a_report_that_can_be_saved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let save = |name: &str| dispatch(&app, "report_save", json!({"file_name": name}));
+    assert_eq!(
+        save("p.json").expect_err("none yet").code,
+        ErrorCode::NoReport
+    );
+    start_paged(&app, &json!({"page_size": 20}));
+    app.wait_idle();
+    let path = save("p.json").expect("saved")["path"]
+        .as_str()
+        .expect("path")
+        .to_owned();
+    let v: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("file")).expect("json");
+    assert_eq!(v["destination"], 5);
+    assert_eq!(v["outcome"], "finished");
+    assert_eq!(v["moved"].as_array().expect("moved").len(), 12);
+    assert_eq!(v["failed"], json!([]));
+}
+
+#[test]
 fn a_transfer_needs_two_different_real_chats_and_a_ticked_type() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = demo_app(dir.path());
@@ -596,6 +670,103 @@ fn a_chat_moves_to_another_chat_of_the_same_account_and_resume_repeats_nothing()
         (field(&again, "state"), field(&again, "forwarded")),
         (json!("finished"), json!(0))
     );
+}
+
+fn start_paged(app: &App, extra: &Value) -> Value {
+    let mut request = json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false});
+    for (key, value) in extra.as_object().expect("object") {
+        request[key] = value.clone();
+    }
+    call(app, "transfer_start", request)
+}
+
+#[test]
+fn a_paged_transfer_searches_by_page_and_a_second_run_copies_nothing_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    // A search nothing matches moves nothing.
+    start_paged(&app, &json!({"search": "no-such-text-anywhere"}));
+    app.wait_idle();
+    let none = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&none, "state"), field(&none, "done")),
+        (json!("finished"), json!(0))
+    );
+
+    // A page size alone reads the chat by pages and moves everything.
+    start_paged(&app, &json!({"page_size": 20}));
+    app.wait_idle();
+    let all = call(&app, "transfer_status", Value::Null);
+    assert_eq!(
+        (field(&all, "state"), field(&all, "done")),
+        (json!("finished"), json!(12))
+    );
+
+    // The same run again copies nothing twice; a restart reads from the oldest message and still copies nothing.
+    for extra in [
+        json!({"page_size": 20}),
+        json!({"page_size": 20, "restart": true}),
+    ] {
+        start_paged(&app, &extra);
+        app.wait_idle();
+        let again = call(&app, "transfer_status", Value::Null);
+        assert_eq!(
+            (
+                field(&again, "state"),
+                field(&again, "forwarded"),
+                field(&again, "reuploaded")
+            ),
+            (json!("finished"), json!(0), json!(0))
+        );
+    }
+}
+
+#[test]
+fn a_paged_run_counts_what_it_left_out_as_a_run_planned_at_once_does() {
+    let counts = |page: Option<u32>| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app = left_out_app(dir.path());
+        log_in(&app);
+        // The second run meets what the first one moved: that is no duplicate.
+        let mut runs = Vec::new();
+        for _ in 0..2 {
+            let mut request =
+                json!({"from": 20, "to": 21, "kinds": ALL, "copy_without_label": false});
+            if let Some(size) = page {
+                request["page_size"] = json!(size);
+                // Without this the second run goes on from the saved position and reads nothing.
+                request["restart"] = json!(true);
+            }
+            call(&app, "transfer_start", request);
+            app.wait_idle();
+            let s = call(&app, "transfer_status", Value::Null);
+            runs.push((
+                field(&s, "skipped_repeated"),
+                field(&s, "skipped_expired"),
+                field(&s, "skipped_present"),
+            ));
+        }
+        runs
+    };
+    assert_eq!(counts(Some(2)), counts(None));
+}
+
+#[test]
+fn a_page_size_or_a_search_cannot_be_combined_with_a_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    for extra in [
+        json!({"page_size": 20, "max_messages": 3}),
+        json!({"search": "x", "max_bytes": 100}),
+    ] {
+        let mut request = json!({"from": 1, "to": 5, "kinds": ALL, "copy_without_label": false});
+        for (key, value) in extra.as_object().expect("object") {
+            request[key] = value.clone();
+        }
+        assert_eq!(code_of(&app, "transfer_start", request), ErrorCode::Invalid);
+    }
 }
 
 #[test]
@@ -651,7 +822,7 @@ fn logging_out_and_in_again_works_and_the_status_carries_progress_numbers() {
     let s = call(&app, "transfer_status", Value::Null);
     assert_eq!(s["state"], "finished");
     assert_eq!(
-        (field(&s, "skipped"), field(&s, "already_done")),
+        (field(&s, "skipped_repeated"), field(&s, "already_done")),
         (json!(0), json!(0))
     );
     assert_eq!(field(&s, "bytes_done"), field(&s, "bytes_total"));
@@ -843,10 +1014,16 @@ fn a_flood_wait_on_search_is_its_own_coded_error() {
     });
     let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
     log_in(&app);
-    assert_eq!(
-        code_of(&app, "chat_search", json!({"query": ""})),
-        ErrorCode::FloodWait
-    );
+    // The search sits the wait out; a user who gives it up gets the coded error.
+    let asked = app.clone();
+    let search = std::thread::spawn(move || code_of(&asked, "chat_search", json!({"query": ""})));
+    let began = std::time::Instant::now();
+    while call(&app, "preview_wait", json!({}))["resume_at_ms"].is_null() {
+        assert!(began.elapsed() < Duration::from_secs(20), "no wait seen");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    call(&app, "preview_cancel", json!({}));
+    assert_eq!(search.join().expect("thread"), ErrorCode::FloodWait);
     assert_eq!(
         ids_of(&call(&app, "chat_search", json!({"query": ""}))).len(),
         5
@@ -1168,5 +1345,45 @@ fn a_page_size_alone_copies_everything_by_pages() {
     assert_eq!(
         (field(&status, "state"), field(&status, "done")),
         (json!("finished"), json!(12))
+    );
+}
+
+#[test]
+fn the_form_can_tell_where_a_page_by_page_run_stands() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = demo_app(dir.path());
+    log_in(&app);
+    let ask = |extra: &Value| {
+        let mut request = json!({"from": 1, "to": 5, "kinds": ALL});
+        for (key, value) in extra.as_object().expect("object") {
+            request[key] = value.clone();
+        }
+        call(&app, "saved_position", request)
+    };
+    let none = ask(&json!({}));
+    assert_eq!(
+        (
+            field(&none, "kind"),
+            field(&none, "moved"),
+            field(&none, "saved_at_ms")
+        ),
+        (json!("none"), json!(0), Value::Null)
+    );
+    start_paged(&app, &json!({"page_size": 20}));
+    app.wait_idle();
+    let saved = ask(&json!({"search": "  "}));
+    assert_eq!(
+        (field(&saved, "kind"), field(&saved, "moved")),
+        (json!("this_choice"), json!(12))
+    );
+    assert!(saved["after"].is_number() && saved["saved_at_ms"].is_number());
+    let other = ask(&json!({"since": "2020-01-01"}));
+    assert_eq!(
+        (
+            field(&other, "kind"),
+            field(&other, "after"),
+            field(&other, "moved")
+        ),
+        (json!("other_choice"), Value::Null, json!(12))
     );
 }

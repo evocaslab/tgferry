@@ -10,13 +10,12 @@
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use tgferry_core::backoff::{Policy, RetryNotice, RetryReason, Sleeper};
+use tgferry_core::backoff;
 use tgferry_core::chunk;
-use tgferry_core::cleanup;
 use tgferry_core::config::{self, Credentials};
 use tgferry_core::dedupe::Dedupe;
 use tgferry_core::login::LoginStep;
@@ -24,28 +23,48 @@ use tgferry_core::model::{
     ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind, ContentStats, Message, MessageId, Role,
 };
 use tgferry_core::overview::{self, History};
+use tgferry_core::pace::{Intervals, Paced};
 use tgferry_core::paths::AppPaths;
-use tgferry_core::plan::{self, Method, PlanError};
+use tgferry_core::plan::{self, CopyPlan, Method, PlanError};
 use tgferry_core::present::{self, Present};
 use tgferry_core::report::{self, Report, ReportFormat};
-use tgferry_core::resume::{FileStore, ResumeStore};
+use tgferry_core::resume::{self, FileStore, ResumeStore};
 use tgferry_core::search::{self, ChatSearch};
 use tgferry_core::traits::{Account, TransferError};
 use tgferry_core::transfer::{self, Control, Job, Outcome, Progress};
 use tgferry_core::version;
+use tgferry_core::waits::WaitLog;
 
 use crate::activity::{self, ActivityLog, Note};
 use crate::dto::{
     AboutInfo, AccountStatus, ActivityKind, ActivityPage, ActivityPhase, ActivitySince, ApiError,
     ChatOverview, ChatOverviewRequest, ChatQuery, ChatRow, ChatSearchResult, ConnectionState,
     ContentType, CountRequest, CountState, CountStatus, CredentialsInfo, CredentialsSave,
-    DeleteInfo, DeleteRequest, DeleteResult, ErrorCode, FoundBy, KindCount, KindRow, LoginPhone,
-    LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest, RecentMessage,
-    ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest, TransferState,
-    TransferStatus,
+    DeleteStatus, ErrorCode, FileProgress, FoundBy, KindCount, KindProgress, KindRow, Lang,
+    LoginPhone, LoginSecret, LoginState, PlanList, PreviewInfo, PreviewRequest, RangeRequest,
+    RecentMessage, ReportSaveRequest, ReportSaved, SettingsInfo, TransferMode, TransferRequest,
+    TransferState, TransferStatus,
 };
 use crate::histories::Histories;
+use crate::rate::Meter;
 use crate::session::{self, Factory, REAL_CLIENT_BUILT, Session};
+use crate::texts;
+
+/// Shows a system notification: title, text.
+type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+#[path = "deleting.rs"]
+mod deleting;
+#[path = "position.rs"]
+mod position;
+#[path = "queued.rs"]
+mod queued;
+#[path = "reading.rs"]
+mod reading;
+#[path = "waiting.rs"]
+mod waiting;
+use reading::{Counted, Latest, PreviewWaits, ReadSleeper, read_policy};
+use waiting::{ActivitySleeper, flood_end, policy_of};
 
 fn internal<T>(_: &std::sync::PoisonError<T>) -> ApiError {
     ApiError::new(
@@ -63,11 +82,14 @@ fn files(e: &impl std::fmt::Display) -> ApiError {
 }
 
 fn telegram(e: &TransferError) -> ApiError {
-    let code = match e {
-        TransferError::FloodWait { .. } => ErrorCode::FloodWait,
-        _ => ErrorCode::Telegram,
+    let (code, wait_seconds) = match *e {
+        TransferError::FloodWait { seconds } => (ErrorCode::FloodWait, Some(seconds)),
+        _ => (ErrorCode::Telegram, None),
     };
-    ApiError::new(code, e.to_string())
+    ApiError {
+        wait_seconds,
+        ..ApiError::new(code, e.to_string())
+    }
 }
 
 fn plan_error(e: PlanError) -> ApiError {
@@ -82,6 +104,12 @@ struct Slot {
     status: TransferStatus,
     request: Option<TransferRequest>,
     handle: Option<JoinHandle<()>>,
+    /// A transfer thread holds the session (running, or sitting out a wait).
+    busy: bool,
+    /// Cancel was asked of the running transfer.
+    cancel: bool,
+    /// Bumped by every start, pause and cancel: a timer of an earlier round does nothing.
+    round: u64,
     /// The report of the last run that ended (finished, paused or waiting); cleared by a start or a reset.
     report: Option<Report>,
 }
@@ -106,6 +134,10 @@ struct Inner {
     paths: AppPaths,
     demo: bool,
     item_delay: Duration,
+    /// Spacing of the real client's calls; none for the fakes.
+    pace: Option<Intervals>,
+    /// Shows a system notification (the desktop shell sets it).
+    notifier: OnceLock<Notifier>,
     factory: Factory,
     /// `None` until first used, and while a transfer holds it.
     session: Mutex<Option<Box<dyn Session>>>,
@@ -119,31 +151,18 @@ struct Inner {
     histories: Mutex<Histories>,
     /// The background count. Taken alone (never while holding the session).
     count: Mutex<CountSlot>,
+    preview_waits: Mutex<PreviewWaits>,
+    /// Chat searches and overview cards: of each, only the newest one waits.
+    searches: Latest,
+    overviews: Latest,
     control: Control,
+    /// The waits Telegram asked for lately. Taken alone.
+    waits: Mutex<WaitLog>,
+    /// How far the delete check or run is, and the user's "stop" for it. Taken alone.
+    deletion: Mutex<DeleteStatus>,
+    delete_stop: AtomicBool,
     /// What the app did, for the status bar. Taken last and alone (never held while taking another lock).
     activity: Mutex<ActivityLog>,
-}
-
-/// Sleeps the transfer thread and tells the activity why first (a `FLOOD_WAIT` or a temporary failure).
-struct ActivitySleeper<'a> {
-    app: &'a App,
-    op: u64,
-}
-
-impl Sleeper for ActivitySleeper<'_> {
-    fn sleep(&mut self, duration: Duration) {
-        std::thread::sleep(duration);
-    }
-
-    fn retrying(&mut self, notice: &RetryNotice) {
-        if let RetryReason::FloodWait { .. } = notice.reason {
-            let until = activity::now_ms()
-                .saturating_add(i64::try_from(notice.wait.as_millis()).unwrap_or(i64::MAX));
-            self.app
-                .set_connection(ConnectionState::Waiting, Some(until));
-        }
-        self.app.note(self.op, activity::retry_note(notice));
-    }
 }
 
 impl std::fmt::Debug for Inner {
@@ -168,15 +187,35 @@ fn idle() -> TransferStatus {
         forwarded: 0,
         reuploaded: 0,
         failed: 0,
-        skipped: 0,
+        skipped_repeated: 0,
+        skipped_expired: 0,
+        skipped_present: 0,
         already_done: 0,
         bytes_done: 0,
+        file: None,
         bytes_total: 0,
         elapsed_seconds: 0,
         speed_bps: 0,
         eta_seconds: None,
         wait_seconds: None,
+        resume_at_ms: None,
+        reading: None,
+        reading_page: None,
+        reading_destination: None,
         message: None,
+        kinds: Vec::new(),
+        chunk: None,
+        chunks: None,
+        waits_last_hour: 0,
+        at_risk: false,
+    }
+}
+
+/// A run paused before it had read the source: nothing was sent.
+fn stopped_reading() -> TransferStatus {
+    TransferStatus {
+        state: TransferState::Paused,
+        ..idle()
     }
 }
 
@@ -187,6 +226,7 @@ const fn no_count() -> CountStatus {
         read: 0,
         expected: None,
         message: None,
+        resume_at_ms: None,
     }
 }
 
@@ -204,44 +244,67 @@ fn unix_now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
+/// What the plan left out, by reason.
+#[derive(Debug, Clone, Copy, Default)]
+struct Skipped {
+    repeated: u32,
+    expired: u32,
+    present: u32,
+}
+
+impl Skipped {
+    const fn total(self) -> u32 {
+        self.repeated
+            .saturating_add(self.expired)
+            .saturating_add(self.present)
+    }
+}
+
 /// What a run knows besides the counters, for the speed and the left-out count.
 #[derive(Debug, Clone, Copy)]
 struct RunContext {
-    skipped: u32,
+    skipped: Skipped,
     bytes_total: u64,
     started: Instant,
+    /// A page-by-page run: the total grows as it goes.
+    open_ended: bool,
+    /// About how many pages the run has, from the chat's counters; `None` when they cannot tell.
+    chunks: Option<u32>,
 }
 
-/// Bytes per second of this run and the seconds left. The bytes decide when they are known; items decide for a plan
-/// of text only.
-fn estimate(elapsed: Duration, p: &Progress, bytes_total: u64) -> (u64, Option<u32>) {
-    let secs = elapsed.as_secs_f64();
-    let moved = p.forwarded + p.reuploaded;
-    if secs < 0.5 || moved == 0 {
-        return (0, None);
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a display estimate: rounding is fine"
-    )]
-    {
-        let speed = (p.bytes_run as f64 / secs).round() as u64;
-        let left_bytes = bytes_total.saturating_sub(p.bytes_done);
-        let left_items = p.total.saturating_sub(p.done);
-        let eta = if speed > 0 && bytes_total > 0 {
-            left_bytes as f64 / speed as f64
-        } else {
-            left_items as f64 / (moved as f64 / secs)
-        };
-        (speed, Some(eta.round() as u32))
+/// What a report is built from, besides the saved state and the outcome.
+struct Moved<'a> {
+    plan: &'a CopyPlan,
+    to: ChatId,
+    started_at: i64,
+}
+
+/// The status a finished engine run leaves.
+fn end_status(
+    outcome: Outcome,
+    progress: &Progress,
+    ctx: &RunContext,
+    meter: &mut Meter,
+) -> TransferStatus {
+    let (state, wait_seconds) = match outcome {
+        Outcome::Finished => (TransferState::Finished, None),
+        Outcome::Interrupted => (TransferState::Paused, None),
+        Outcome::FloodWait { seconds } => (TransferState::FloodWait, Some(seconds)),
+    };
+    TransferStatus {
+        wait_seconds,
+        ..from_progress(state, progress, ctx, meter)
     }
 }
 
-fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> TransferStatus {
+fn from_progress(
+    state: TransferState,
+    p: &Progress,
+    ctx: &RunContext,
+    meter: &mut Meter,
+) -> TransferStatus {
     let elapsed = ctx.started.elapsed();
-    let (speed_bps, eta) = estimate(elapsed, p, ctx.bytes_total);
+    let (speed_bps, eta) = meter.estimate(elapsed, p, ctx.bytes_total, ctx.open_ended);
     TransferStatus {
         state,
         total: u32_of(p.total),
@@ -249,9 +312,12 @@ fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> Transf
         forwarded: u32_of(p.forwarded),
         reuploaded: u32_of(p.reuploaded),
         failed: u32_of(p.failed),
-        skipped: ctx.skipped,
+        skipped_repeated: ctx.skipped.repeated,
+        skipped_expired: ctx.skipped.expired,
+        skipped_present: ctx.skipped.present,
         already_done: u32_of(p.already),
         bytes_done: p.bytes_done,
+        file: None,
         bytes_total: ctx.bytes_total,
         elapsed_seconds: u32_of(elapsed.as_secs()),
         speed_bps,
@@ -261,22 +327,52 @@ fn from_progress(state: TransferState, p: &Progress, ctx: &RunContext) -> Transf
             None
         },
         wait_seconds: None,
+        resume_at_ms: None,
+        reading: None,
+        reading_page: None,
+        reading_destination: None,
         message: None,
+        kinds: kind_progress(p),
+        chunk: (p.chunk > 0).then(|| u32_of(p.chunk)),
+        chunks: ctx.chunks.map(|n| n.max(u32_of(p.chunk))),
+        waits_last_hour: 0,
+        at_risk: false,
     }
 }
 
-/// The status once a run has ended, from how it ended.
-fn end_status(outcome: Outcome, progress: &Progress, ctx: &RunContext) -> TransferStatus {
-    let state = match outcome {
-        Outcome::Finished => TransferState::Finished,
-        Outcome::Interrupted => TransferState::Paused,
-        Outcome::FloodWait { .. } => TransferState::FloodWait,
-    };
-    let mut status = from_progress(state, progress, ctx);
-    if let Outcome::FloodWait { seconds } = outcome {
-        status.wait_seconds = Some(seconds);
+/// About how many pages a page-by-page run of `query` takes. The counters know kinds only, so a date range or a search
+/// text gives no estimate, and neither does a failed count.
+fn about_pages(
+    account: &mut dyn Account,
+    chat: ChatId,
+    query: &chunk::Query,
+    page_size: usize,
+) -> Option<u32> {
+    if query.since.is_some() || query.until.is_some() || query.text.is_some() {
+        return None;
     }
-    status
+    let counts = account.chat_counts(chat).ok()?;
+    let picked: u64 = ContentKind::ALL
+        .into_iter()
+        .filter(|k| query.filter.allows(*k))
+        .map(|k| counts.get(k))
+        .sum();
+    let page = u64::try_from(page_size.max(chunk::MIN_PAGE)).unwrap_or(u64::MAX);
+    u32::try_from(picked.div_ceil(page).max(1)).ok()
+}
+
+/// Messages done and planned per content type, for the types this run holds.
+fn kind_progress(p: &Progress) -> Vec<KindProgress> {
+    ContentKind::ALL
+        .into_iter()
+        .zip(p.kinds)
+        .filter(|(_, tally)| tally.total > 0)
+        .map(|(kind, tally)| KindProgress {
+            kind: ContentType::from(kind),
+            done: u32_of(tally.done),
+            total: u32_of(tally.total),
+        })
+        .collect()
 }
 
 fn state_of(step: LoginStep) -> LoginState {
@@ -323,6 +419,7 @@ fn row(c: &ChatInfo, demo: bool) -> ChatRow {
         counted: demo || total > 0,
         member: c.member,
         deleted: c.deleted,
+        pinned: c.pinned,
     }
 }
 
@@ -342,20 +439,6 @@ fn limits_of(range: &RangeRequest) -> Result<plan::Limits, ApiError> {
         range.max_bytes,
     )
     .map_err(|e| ApiError::new(ErrorCode::BadDateRange, e.to_string()))
-}
-
-/// The ticked kinds of a request and the source messages of those kinds only: a long chat is not read for kinds that
-/// will not move.
-fn read_ticked(
-    account: &mut dyn Account,
-    from: ChatId,
-    request: &TransferRequest,
-) -> Result<(ContentFilter, Vec<Message>), String> {
-    let kinds = filter_of(&request.kinds);
-    let messages = account
-        .messages_of(from, &kinds)
-        .map_err(|e| e.to_string())?;
-    Ok((kinds, messages))
 }
 
 fn filter_of(kinds: &[ContentType]) -> ContentFilter {
@@ -482,7 +565,29 @@ impl App {
         } else {
             session::real_factory()
         };
-        Self::with_factory(paths, factory, demo, item_delay)
+        let mut app = Self::with_factory(paths, factory, demo, item_delay);
+        if !demo && let Some(inner) = Arc::get_mut(&mut app.inner) {
+            inner.pace = Some(Intervals::default());
+        }
+        app
+    }
+
+    /// Where system notifications go (title, text): a resume and a finished transfer. Set once, by the shell.
+    pub fn set_notifier(&self, notifier: impl Fn(&str, &str) + Send + Sync + 'static) {
+        // A second set is ignored: the first shell wins.
+        self.inner.notifier.get_or_init(|| Box::new(notifier));
+    }
+
+    /// Show the text of `key` as a system notification.
+    fn notify(&self, key: &str) {
+        if let Some(show) = self.inner.notifier.get() {
+            let english = config::load_config(&self.inner.paths.config_file())
+                .is_ok_and(|c| c.language == "en");
+            let table = texts::table(if english { Lang::En } else { Lang::Ua });
+            if let Some(text) = table.get(key) {
+                show("tgferry", text);
+            }
+        }
     }
 
     /// An app over a session factory of the caller (tests give it scripted fakes).
@@ -493,11 +598,14 @@ impl App {
         demo: bool,
         item_delay: Duration,
     ) -> Self {
+        let waits = WaitLog::load(WaitLog::file(&paths, demo));
         let app = Self {
             inner: Arc::new(Inner {
                 paths,
                 demo,
                 item_delay,
+                pace: None,
+                notifier: OnceLock::new(),
                 factory,
                 session: Mutex::new(None),
                 login_state: Mutex::new(LoginState::LoggedOut),
@@ -506,6 +614,9 @@ impl App {
                     status: idle(),
                     request: None,
                     handle: None,
+                    busy: false,
+                    cancel: false,
+                    round: 0,
                     report: None,
                 }),
                 histories: Mutex::new(Histories::default()),
@@ -515,13 +626,20 @@ impl App {
                     cancel: Arc::new(AtomicBool::new(false)),
                     handle: None,
                 }),
+                preview_waits: Mutex::new(PreviewWaits::default()),
+                searches: Latest::default(),
+                overviews: Latest::default(),
                 control: Control::new(),
+                waits: Mutex::new(waits),
+                deletion: Mutex::new(deleting::none()),
+                delete_stop: AtomicBool::new(false),
                 activity: Mutex::new(ActivityLog::new()),
             }),
         };
         if !demo {
             app.forget_session_unless_kept();
         }
+        app.restore_waiting();
         app
     }
 
@@ -616,7 +734,7 @@ impl App {
     }
 
     fn running(&self) -> Result<bool, ApiError> {
-        Ok(lock(&self.inner.transfer)?.status.state == TransferState::Running)
+        Ok(lock(&self.inner.transfer)?.busy)
     }
 
     fn remember_login(&self, state: LoginState) {
@@ -666,6 +784,11 @@ impl App {
             log.record(op, note, activity::now_ms());
             op
         })
+    }
+
+    /// An activity operation whose first line comes later.
+    fn new_op(&self) -> u64 {
+        self.inner.activity.lock().map_or(0, |mut log| log.new_op())
     }
 
     fn set_connection(&self, state: ConnectionState, wait_until_ms: Option<i64>) {
@@ -749,7 +872,7 @@ impl App {
         &self,
         f: impl FnOnce(&mut dyn Session) -> Result<R, ApiError>,
     ) -> Result<R, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         self.ensure(&mut guard)?;
         let session = guard
             .as_mut()
@@ -775,7 +898,7 @@ impl App {
     /// Login state of the account. A saved real session is opened on the first ask, so "stay logged in" shows the
     /// chats right away; when that fails (offline) the login screen shows and the error is in the log.
     pub fn account(&self) -> Result<AccountStatus, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         if guard.is_none() {
             if self.running()? {
                 return Ok(AccountStatus {
@@ -808,13 +931,14 @@ impl App {
     pub fn login_phone(&self, input: &LoginPhone) -> Result<AccountStatus, ApiError> {
         // A new login may be another account: nothing read before is its.
         lock(&self.inner.histories)?.clear();
-        self.stop_count();
-        self.with_session(|s| {
+        self.stop_reads();
+        let asked = self.with_session(|s| {
             s.login()
                 .request_code(&input.phone)
                 .map(drop)
                 .map_err(|e| telegram(&e))
-        })?;
+        });
+        self.counted_flood(None, ActivityKind::Login, asked)?;
         tracing::info!("login code requested");
         self.account()
     }
@@ -834,29 +958,31 @@ impl App {
 
     /// Send the login code.
     pub fn login_code(&self, input: &LoginSecret) -> Result<AccountStatus, ApiError> {
-        self.with_session(|s| {
+        let sent = self.with_session(|s| {
             s.login()
                 .submit_code(&input.secret)
                 .map(drop)
                 .map_err(|e| telegram(&e))
-        })?;
+        });
+        self.counted_flood(None, ActivityKind::Login, sent)?;
         self.after_login_step()
     }
 
     /// Send the 2FA password.
     pub fn login_password(&self, input: &LoginSecret) -> Result<AccountStatus, ApiError> {
-        self.with_session(|s| {
+        let sent = self.with_session(|s| {
             s.login()
                 .submit_password(&input.secret)
                 .map(drop)
                 .map_err(|e| telegram(&e))
-        })?;
+        });
+        self.counted_flood(None, ActivityKind::Login, sent)?;
         self.after_login_step()
     }
 
     /// End the session: Telegram is told, the session file is gone, the next start asks for the code again.
     pub fn logout(&self) -> Result<AccountStatus, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        let mut guard = self.lock_session()?;
         if guard.is_none() && self.running()? {
             return Err(ApiError::new(
                 ErrorCode::Busy,
@@ -864,12 +990,13 @@ impl App {
             ));
         }
         if let Some(s) = guard.as_mut() {
-            s.login().sign_out().map_err(|e| telegram(&e))?;
+            let ended = s.login().sign_out().map_err(|e| telegram(&e));
+            self.counted_flood(None, ActivityKind::Login, ended)?;
         }
         *guard = None;
         lock(&self.inner.search)?.clear();
         lock(&self.inner.histories)?.clear();
-        self.stop_count();
+        self.stop_reads();
         self.remember_login(LoginState::LoggedOut);
         self.set_connection(ConnectionState::NotConnected, None);
         if !self.inner.demo {
@@ -892,18 +1019,32 @@ impl App {
     /// A chat picker's answer: the recent chats for an empty query, else the matches (see [`tgferry_core::search`]
     /// for what a query costs). The real client lists chats without counts; a preview counts one. With `all`, every
     /// dialog is listed first, so an old chat outside the recent page (a deleted account) is found too.
+    ///
+    /// A flood wait is sat out as a preview's is; a newer search takes over from a waiting one.
     pub fn chat_search(&self, input: &ChatQuery) -> Result<ChatSearchResult, ApiError> {
+        // The recent chats (no query) are usually kept already: they are never held back.
+        let hold = !input.query.trim().is_empty();
+        self.latest_through_waits(&self.inner.searches, hold, || self.search_once(input))
+    }
+
+    fn search_once(&self, input: &ChatQuery) -> Result<ChatSearchResult, ApiError> {
         let demo = self.inner.demo;
         let all = input.all.unwrap_or(false);
-        let found = self.with_account(|a| {
+        let starred = input.starred.as_deref().unwrap_or_default();
+        let (found, starred_missing) = self.with_account(|a| {
             let mut search = lock(&self.inner.search)?;
             let now = Instant::now();
-            if all {
-                search.find_all(a, &input.query, now)
-            } else {
-                search.find(a, &input.query, now)
-            }
-            .map_err(|e| telegram(&e))
+            // A listing of every chat (asked for, or needed for an id) is counted on screen and can be stopped: an
+            // account may hold thousands of chats.
+            let mut found = self.counted(Counted::Chats, |watch| {
+                if all {
+                    search.find_all_watched(a, &input.query, now, watch)
+                } else {
+                    search.find_watched(a, &input.query, now, watch)
+                }
+            })?;
+            let missing = search.add_starred(&mut found, starred);
+            Ok((found, missing))
         })?;
         Ok(ChatSearchResult {
             chats: found.chats.iter().map(|c| row(c, demo)).collect(),
@@ -915,6 +1056,7 @@ impl App {
             },
             min_query: u32_of(search::MIN_QUERY),
             every_dialog: found.every_dialog,
+            starred_missing,
         })
     }
 
@@ -924,7 +1066,13 @@ impl App {
     /// The source history is read newest first for [`overview::WALK_BUDGET`] at most: a long one answers with what was
     /// read by then (`complete: false`, a lower bound) instead of keeping the user waiting; [`App::count_start`] reads
     /// all of it in the background. A history read once is kept, so the next preview of the chat reads nothing.
+    ///
+    /// A flood wait does not fail the preview: it is sat out (see [`App::preview_wait`], [`App::preview_cancel`]).
     pub fn preview(&self, request: &PreviewRequest) -> Result<PreviewInfo, ApiError> {
+        self.preview_through_waits(request.from, || self.preview_once(request))
+    }
+
+    fn preview_once(&self, request: &PreviewRequest) -> Result<PreviewInfo, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;
@@ -962,10 +1110,21 @@ impl App {
 
     /// The quick look at one chat (source or destination): messages per content type from the counters and the
     /// newest messages, without walking the history, so a chat with a long history answers as fast as a short one.
+    ///
+    /// A flood wait is sat out as a preview's is; the card of a chat picked later takes over from a waiting one.
     pub fn chat_overview(&self, request: &ChatOverviewRequest) -> Result<ChatOverview, ApiError> {
+        self.latest_through_waits(&self.inner.overviews, true, || self.overview_once(request))
+    }
+
+    fn overview_once(&self, request: &ChatOverviewRequest) -> Result<ChatOverview, ApiError> {
         self.with_account(|a| {
-            let chat = find(a, &self.inner.search, request.chat, Role::Source)
-                .or_else(|_| find(a, &self.inner.search, request.chat, Role::Destination))?;
+            let chat = match find(a, &self.inner.search, request.chat, Role::Source) {
+                // A wait is not "no such source": asking again at once would only repeat it.
+                Err(e) if e.code != ErrorCode::FloodWait => {
+                    find(a, &self.inner.search, request.chat, Role::Destination)
+                }
+                found => found,
+            }?;
             let counts = a.chat_counts(chat.id).map_err(|e| telegram(&e))?;
             let recent = a
                 .peek(chat.id, overview::PEEK_LIMIT)
@@ -1004,7 +1163,9 @@ impl App {
         match to {
             Some(to) => {
                 let to = find(a, &self.inner.search, to, Role::Destination)?;
-                present::read(a, to.id).map_err(|e| telegram(&e))
+                self.counted(Counted::Destination, |watch| {
+                    present::read_watched(a, to.id, watch)
+                })
             }
             None => Ok(Present::default()),
         }
@@ -1030,19 +1191,24 @@ impl App {
     /// preview read; poll [`App::count_status`], stop with [`App::count_cancel`]. A chat already read whole answers
     /// `complete` at once. A count of another chat that still runs is stopped.
     pub fn count_start(&self, request: &CountRequest) -> Result<CountStatus, ApiError> {
-        let (chat, kept, generation, expected) = self.with_account(|a| {
-            let chat = find(a, &self.inner.search, request.chat, Role::Source)?;
-            let (kept, generation) = {
-                let mut histories = lock(&self.inner.histories)?;
-                (histories.get(chat.id), histories.generation())
-            };
-            let expected = match &kept {
-                Some(h) if h.complete => None,
-                // Telegram's counter, for "N of about M"; a count without it still runs.
-                _ => a.chat_counts(chat.id).ok().map(|c| u32_of(c.total)),
-            };
-            Ok((chat.id, kept, generation, expected))
-        })?;
+        // A wait on the lookup is sat out as a preview's is (the count's own waits are in its status).
+        let lookup = || {
+            self.with_account(|a| {
+                let chat = find(a, &self.inner.search, request.chat, Role::Source)?;
+                let (kept, generation) = {
+                    let mut histories = lock(&self.inner.histories)?;
+                    (histories.get(chat.id), histories.generation())
+                };
+                let expected = match &kept {
+                    Some(h) if h.complete => None,
+                    // Telegram's counter, for "N of about M"; a count without it still runs.
+                    _ => a.chat_counts(chat.id).ok().map(|c| u32_of(c.total)),
+                };
+                Ok((chat.id, kept, generation, expected))
+            })
+        };
+        let (chat, kept, generation, expected) =
+            self.read_through_waits(None, &|| false, lookup)?;
         let mut slot = lock(&self.inner.count)?;
         if slot.status.chat == Some(chat) && slot.status.state == CountState::Running {
             return Ok(slot.status.clone());
@@ -1057,6 +1223,7 @@ impl App {
                 read: u32_of(h.messages.len()),
                 expected: None,
                 message: None,
+                resume_at_ms: None,
             };
             return Ok(slot.status.clone());
         }
@@ -1076,6 +1243,7 @@ impl App {
             read: u32_of(seed.newest_first.len()),
             expected,
             message: None,
+            resume_at_ms: None,
         };
         let (app, job, cancel) = (self.clone(), slot.job, Arc::clone(&slot.cancel));
         // An older thread ends on its own (its flag is set); only the newest one is joined by `wait_count`.
@@ -1097,8 +1265,12 @@ impl App {
         Ok(slot.status.clone())
     }
 
-    /// Stop a background count without waiting for it (logout, a transfer takes the session).
-    fn stop_count(&self) {
+    /// Stop a background count and the waiting previews without waiting for them (login, logout, a transfer takes
+    /// the session).
+    fn stop_reads(&self) {
+        if let Ok(mut waits) = self.inner.preview_waits.lock() {
+            waits.cancel();
+        }
         if let Ok(slot) = self.inner.count.lock() {
             slot.cancel.store(true, Ordering::Relaxed);
         }
@@ -1124,7 +1296,8 @@ impl App {
     }
 
     /// The thread of a count: one page per session lock (other calls go between pages), until the history ends, the
-    /// cancel flag is set or a call fails. What was read is kept for the previews.
+    /// cancel flag is set or a call fails. A flood wait is counted down and sat out, then the same page is asked again.
+    /// What was read is kept for the previews.
     fn run_count(&self, job: u64, chat: ChatId, seed: Seed, generation: u64, cancel: &AtomicBool) {
         let op = self.begin(Note::new(
             ActivityKind::Preview,
@@ -1135,14 +1308,25 @@ impl App {
             mut newest_first,
             mut before,
         } = seed;
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        let publish = |at| self.count_update(job, |s| s.resume_at_ms = at);
+        let mut sleeper = ReadSleeper::new(self, Some(op), &cancelled, &publish);
         let end = loop {
-            if cancel.load(Ordering::Relaxed) {
+            if cancelled() {
                 break Ok(false);
             }
-            let page = self.with_account(|a| {
-                a.history_page(chat, before, overview::PAGE)
-                    .map_err(|e| telegram(&e))
+            // The session is taken per call, so a wait holds nothing.
+            let page = backoff::retry(&read_policy(), &mut sleeper, || {
+                match self.with_account(|a| Ok(a.history_page(chat, before, overview::PAGE))) {
+                    Ok(page) => page.map(Ok),
+                    Err(e) => Ok(Err(e)),
+                }
             });
+            let page = match page {
+                Ok(page) => page,
+                Err(_) if cancelled() => break Ok(false),
+                Err(e) => Err(telegram(&e)),
+            };
             match page {
                 Ok(page) => {
                     newest_first.extend(page.messages);
@@ -1188,7 +1372,13 @@ impl App {
 
     /// The plan of a transfer from one chat as one line per unit (what a start would move, in order), the same lines as
     /// `tgferry-cli copy --dry-run --list`. Capped at [`LIST_LINES_MAX`] lines; `more` counts the units left out of the text.
+    ///
+    /// A flood wait is sat out as a preview's is.
     pub fn plan_list(&self, request: &PreviewRequest) -> Result<PlanList, ApiError> {
+        self.preview_through_waits(request.from, || self.list_once(request))
+    }
+
+    fn list_once(&self, request: &PreviewRequest) -> Result<PlanList, ApiError> {
         let limits = limits_of(&request.range)?;
         self.with_account(|a| {
             let chat = find(a, &self.inner.search, request.from, Role::Source)?;
@@ -1239,12 +1429,25 @@ impl App {
 
     /// The state of the transfer.
     pub fn transfer_status(&self) -> Result<TransferStatus, ApiError> {
-        Ok(lock(&self.inner.transfer)?.status.clone())
+        let status = lock(&self.inner.transfer)?.status.clone();
+        Ok(self.with_waits(status))
     }
 
     /// Start a transfer; it runs on its own thread, poll [`App::transfer_status`].
     pub fn transfer_start(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {
-        let mut guard = lock(&self.inner.session)?;
+        if self.transfer_status()?.state == TransferState::Waiting {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "a transfer waits for Telegram: pause or cancel it first",
+            ));
+        }
+        // A resume calls `launch` itself and counts its wait in `wait_again`, so the count sits here.
+        let started = self.counted_flood(None, ActivityKind::Transfer, self.launch(request));
+        started.map(|status| self.with_waits(status))
+    }
+
+    fn launch(&self, request: &TransferRequest) -> Result<TransferStatus, ApiError> {
+        let mut guard = self.lock_session()?;
         if self.running()? {
             return Err(ApiError::new(ErrorCode::Busy, "a transfer is running"));
         }
@@ -1261,7 +1464,13 @@ impl App {
                 "no content type is selected",
             ));
         }
-        limits_of(&request.range)?;
+        let limits = limits_of(&request.range)?;
+        if request.paged() && (limits.max_messages.is_some() || limits.max_bytes.is_some()) {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                "a page size or a search cannot be combined with a message or size limit",
+            ));
+        }
         pair(
             session.account(),
             &self.inner.search,
@@ -1274,8 +1483,8 @@ impl App {
             return Err(ApiError::new(ErrorCode::Internal, "no session"));
         };
         self.inner.control.clear();
-        // The transfer takes the session: a count that runs stops (what it read is kept).
-        self.stop_count();
+        // The transfer takes the session: a count or a waiting preview stops (what it read is kept).
+        self.stop_reads();
         let mut slot = lock(&self.inner.transfer)?;
         slot.status = TransferStatus {
             state: TransferState::Running,
@@ -1283,27 +1492,17 @@ impl App {
         };
         slot.request = Some(request.clone());
         slot.report = None;
+        slot.busy = true;
+        slot.cancel = false;
+        slot.round += 1;
+        // Saved while it runs: closing the app or a crash leaves a transfer the next start offers to resume.
+        self.keep(slot.request.as_ref(), &slot.status, false);
         let app = self.clone();
         let request = request.clone();
         slot.handle = Some(std::thread::spawn(move || {
             app.run_transfer(taken, &request);
         }));
         Ok(slot.status.clone())
-    }
-
-    /// Continue a paused transfer with the same request (the state file skips what is done).
-    pub fn transfer_resume(&self) -> Result<TransferStatus, ApiError> {
-        let request = lock(&self.inner.transfer)?.request.clone();
-        match request {
-            Some(r) => self.transfer_start(&r),
-            None => Err(ApiError::new(ErrorCode::Invalid, "nothing to resume")),
-        }
-    }
-
-    /// Ask the running transfer to stop after the current item.
-    pub fn transfer_pause(&self) -> Result<TransferStatus, ApiError> {
-        self.inner.control.request_stop();
-        self.transfer_status()
     }
 
     fn state_name(&self, from: ChatId, to: ChatId) -> String {
@@ -1314,7 +1513,7 @@ impl App {
     /// Forget the saved state of the last request so a transfer starts from zero.
     pub fn transfer_reset(&self) -> Result<TransferStatus, ApiError> {
         let mut slot = lock(&self.inner.transfer)?;
-        if slot.status.state == TransferState::Running {
+        if slot.busy {
             return Err(ApiError::new(ErrorCode::Busy, "a transfer is running"));
         }
         if let Some(request) = &slot.request {
@@ -1328,25 +1527,61 @@ impl App {
                 Err(e) => return Err(files(&e)),
             }
         }
+        slot.round += 1;
         slot.status = idle();
         slot.request = None;
         slot.report = None;
+        self.forget_waiting();
         Ok(slot.status.clone())
     }
 
-    /// Wait for the transfer thread (tests).
+    /// Wait for the transfer thread, and for the timer and run that follow it (tests).
     pub fn wait_idle(&self) {
-        let handle = lock(&self.inner.transfer)
-            .ok()
-            .and_then(|mut s| s.handle.take());
-        if handle.is_some_and(|h| h.join().is_err()) {
-            tracing::error!("the transfer thread panicked");
+        let next = || {
+            lock(&self.inner.transfer)
+                .ok()
+                .and_then(|mut s| s.handle.take())
+        };
+        while let Some(handle) = next() {
+            if handle.join().is_err() {
+                tracing::error!("the transfer thread panicked");
+            }
         }
     }
 
     fn set_status(&self, status: TransferStatus) {
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.status = status;
+        }
+    }
+
+    /// A report about the file in flight only touches that part of the status: it is not a handled item. Says whether
+    /// this was one.
+    fn set_file(&self, p: &Progress) -> bool {
+        let Some(file) = p.file else {
+            return false;
+        };
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.status.file = Some(FileProgress {
+                uploading: file.upload,
+                done: file.done,
+                total: file.total,
+            });
+        }
+        true
+    }
+
+    fn set_reading_page(&self, page: Option<u32>) {
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.status.reading_page = page;
+            slot.status.reading_destination = None;
+        }
+    }
+
+    /// The destination's newest messages are being read by a page-by-page run: `read` of them so far.
+    fn set_reading_destination(&self, read: usize) {
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.status.reading_destination = Some(u32_of(read));
         }
     }
 
@@ -1357,7 +1592,13 @@ impl App {
             ActivityPhase::Start,
             "activity.transfer.run",
         ));
-        let status = match self.execute(session.account(), request, op) {
+        let result = match self.inner.pace {
+            Some(intervals) => {
+                self.execute_either(&mut Paced::new(session.account(), intervals), request, op)
+            }
+            None => self.execute_either(session.account(), request, op),
+        };
+        let status = match result {
             Ok(s) => s,
             Err(e) => TransferStatus {
                 state: TransferState::Failed,
@@ -1376,12 +1617,24 @@ impl App {
             kept.forget(request.from);
             kept.forget(request.to);
         }
-        if let (TransferState::FloodWait, Some(seconds)) = (status.state, status.wait_seconds) {
-            let until = activity::now_ms().saturating_add(i64::from(seconds) * 1000);
-            self.set_connection(ConnectionState::Waiting, Some(until));
+        let finished = status.state == TransferState::Finished;
+        self.settle(op, status);
+        if finished {
+            self.notify("notify.finished");
         }
-        self.note(op, activity::transfer_end(&status));
-        self.set_status(status);
+    }
+
+    fn execute_either(
+        &self,
+        account: &mut dyn Account,
+        request: &TransferRequest,
+        op: u64,
+    ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        if request.paged() {
+            self.execute_paged(account, request, op)
+        } else {
+            self.execute(account, request, op)
+        }
     }
 
     /// An item that failed since the last progress call becomes an activity event of its own.
@@ -1404,20 +1657,25 @@ impl App {
         request: &TransferRequest,
         op: u64,
     ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
-        let pair = pair(
+        let seen = pair(
             account,
             &self.inner.search,
             request.from,
             request.to,
             Lookup::Seen,
-        )
-        .map_err(|e| e.to_string())?;
-        if request.is_paged() {
-            return self.execute_paged(account, request, &pair, op);
-        }
-        let (kinds, messages) = read_ticked(account, pair.from.id, request)?;
-        // What an interrupted earlier run (or the user) already put in the destination is not sent again.
-        let present = present::read(account, pair.to.id).map_err(|e| e.to_string())?;
+        );
+        let pair = self
+            .counted_flood(Some(op), ActivityKind::Transfer, seen)
+            .map_err(|e| e.to_string())?;
+        let policy = policy_of(request);
+        let kinds = filter_of(&request.kinds);
+        let read = self.read_both(account, op, &policy, (pair.from.id, &kinds), pair.to.id);
+        let (messages, present) = match read {
+            Ok(Some(read)) => read,
+            Ok(None) => return Ok(stopped_reading()),
+            Err(TransferError::FloodWait { seconds }) => return Ok(flood_end(seconds)),
+            Err(e) => return Err(e.into()),
+        };
         let plan = plan::build_skipping(
             &pair.from,
             &messages,
@@ -1428,14 +1686,23 @@ impl App {
             &present,
         )?;
         let ctx = RunContext {
-            skipped: u32_of(plan.skipped_duplicates + plan.skipped_expired + plan.skipped_present),
+            skipped: Skipped {
+                repeated: u32_of(plan.skipped_duplicates),
+                expired: u32_of(plan.skipped_expired),
+                present: u32_of(plan.skipped_present),
+            },
             bytes_total: plan.bytes,
             started: Instant::now(),
+            open_ended: false,
+            chunks: None,
         };
+        let mut meter = Meter::new();
         self.set_status(TransferStatus {
             state: TransferState::Running,
             total: u32_of(plan.entries.len()),
-            skipped: ctx.skipped,
+            skipped_repeated: ctx.skipped.repeated,
+            skipped_expired: ctx.skipped.expired,
+            skipped_present: ctx.skipped.present,
             bytes_total: ctx.bytes_total,
             ..idle()
         });
@@ -1447,7 +1714,7 @@ impl App {
         let job = Job {
             plan: &plan,
             to: pair.to.id,
-            policy: Policy::default(),
+            policy,
             save_every: 5,
         };
         self.note(
@@ -1457,7 +1724,7 @@ impl App {
                 ActivityPhase::Progress,
                 "activity.transfer.planned",
             )
-            .args([u32_of(plan.entries.len()), ctx.skipped]),
+            .args([u32_of(plan.entries.len()), ctx.skipped.total()]),
         );
         let delay = self.inner.item_delay;
         let started_at = unix_now();
@@ -1467,70 +1734,103 @@ impl App {
             &job,
             account,
             &mut store,
-            &mut ActivitySleeper { app: self, op },
+            &mut ActivitySleeper::new(self, op),
             &self.inner.control,
             &mut |p| {
+                if self.set_file(p) {
+                    return;
+                }
                 self.note_new_failure(p, &mut failed_seen);
                 if p.forward_restricted && !copy_told {
                     copy_told = true;
                     self.note(op, activity::copy_instead());
                 }
-                self.set_status(from_progress(TransferState::Running, p, &ctx));
+                self.set_status(from_progress(TransferState::Running, p, &ctx, &mut meter));
                 std::thread::sleep(delay);
             },
         )?;
+        let moved = Moved {
+            plan: &plan,
+            to: pair.to.id,
+            started_at,
+        };
+        self.keep_report(&moved, &store.load()?, outcome);
+        Ok(end_status(outcome, &progress, &ctx, &mut meter))
+    }
+
+    /// Keep the report of the run that just ended, for "save report".
+    fn keep_report(&self, moved: &Moved<'_>, state: &resume::State, outcome: Outcome) {
         let ended = match outcome {
             Outcome::Finished => "finished",
             Outcome::Interrupted => "stopped",
             Outcome::FloodWait { .. } => "paused",
         };
         let report = Report::build(
-            &plan,
-            &store.load()?,
-            pair.to.id,
+            moved.plan,
+            state,
+            moved.to,
             ended,
-            started_at,
+            moved.started_at,
             unix_now(),
         );
         if let Ok(mut slot) = self.inner.transfer.lock() {
             slot.report = Some(report);
         }
-        Ok(end_status(outcome, &progress, &ctx))
     }
 
-    /// A copy by pages or by a search of the captions ([`chunk::run`]): the source is read one page at a time, the
-    /// cursor is saved after each page. The plan is never whole, so there are no totals up front and no report.
+    /// The paged run: one page of the source in memory at a time, a cursor in the state file.
     fn execute_paged(
         &self,
         account: &mut dyn Account,
         request: &TransferRequest,
-        pair: &Pair,
         op: u64,
     ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        let seen = pair(
+            account,
+            &self.inner.search,
+            request.from,
+            request.to,
+            Lookup::Seen,
+        );
+        let pair = self
+            .counted_flood(Some(op), ActivityKind::Transfer, seen)
+            .map_err(|e| e.to_string())?;
         let limits = limits_of(&request.range).map_err(|e| e.message)?;
         let query = chunk::Query {
             filter: filter_of(&request.kinds),
             since: limits.since,
             until: limits.until,
-            text: request.search.clone(),
+            text: request
+                .search
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
         };
-        let page_size = request.page_size.map_or(chunk::DEFAULT_PAGE, |n| {
-            usize::try_from(n).unwrap_or(usize::MAX)
-        });
         let job = chunk::ChunkJob {
             source: &pair.from,
             to: pair.to.id,
             query: &query,
-            page_size,
+            page_size: request.page_size.map_or(chunk::DEFAULT_PAGE, |n| {
+                usize::try_from(n).unwrap_or(usize::MAX)
+            }),
             copy_without_label: request.copy_without_label,
-            policy: Policy::default(),
+            policy: policy_of(request),
             restart: request.restart.unwrap_or(false),
         };
-        let ctx = RunContext {
-            skipped: 0,
+        let mut store = FileStore::new(
+            self.inner
+                .paths
+                .state_file(&self.state_name(request.from, request.to)),
+        );
+        let mut ctx = RunContext {
+            skipped: Skipped::default(),
             bytes_total: 0,
             started: Instant::now(),
+            open_ended: true,
+            chunks: about_pages(account, pair.from.id, &query, job.page_size),
         };
+        let mut meter = Meter::new();
         self.set_status(TransferStatus {
             state: TransferState::Running,
             ..idle()
@@ -1542,145 +1842,102 @@ impl App {
                 ActivityPhase::Progress,
                 "activity.transfer.paged",
             )
-            .args([u32_of(page_size.max(chunk::MIN_PAGE))]),
+            .args([u32_of(job.page_size.max(chunk::MIN_PAGE))]),
         );
-        let mut store = FileStore::new(
-            self.inner
-                .paths
-                .state_file(&self.state_name(request.from, request.to)),
-        );
-        let delay = self.inner.item_delay;
+        let (delay, started_at) = (self.inner.item_delay, unix_now());
         let mut failed_seen = 0;
         let mut copy_told = false;
-        let (outcome, progress, _stats) = chunk::run(
+        let (outcome, progress, _stats) = chunk::run_watched(
             &job,
             account,
             &mut store,
-            &mut ActivitySleeper { app: self, op },
+            &mut ActivitySleeper::new(self, op),
             &self.inner.control,
-            &mut |p| {
-                self.note_new_failure(p, &mut failed_seen);
-                if p.forward_restricted && !copy_told {
-                    copy_told = true;
-                    self.note(op, activity::copy_instead());
+            &mut |event| match event {
+                chunk::Event::Progress(p) => {
+                    if self.set_file(p) {
+                        return;
+                    }
+                    self.note_new_failure(p, &mut failed_seen);
+                    if p.forward_restricted && !copy_told {
+                        copy_told = true;
+                        self.note(op, activity::copy_instead());
+                    }
+                    self.set_status(from_progress(TransferState::Running, p, &ctx, &mut meter));
+                    std::thread::sleep(delay);
                 }
-                self.set_status(from_progress(TransferState::Running, p, &ctx));
-                std::thread::sleep(delay);
+                chunk::Event::Reading { page } => self.set_reading_page(Some(u32_of(page))),
+                chunk::Event::Read { .. } => self.set_reading_page(None),
+                chunk::Event::LeftOut(out) => {
+                    ctx.skipped = Skipped {
+                        repeated: u32_of(out.duplicates),
+                        expired: u32_of(out.expired),
+                        present: u32_of(out.present),
+                    };
+                }
+                chunk::Event::Destination => self.set_reading_destination(0),
+                chunk::Event::DestinationRead { messages } => {
+                    self.set_reading_destination(messages);
+                }
             },
-        )?;
-        Ok(end_status(outcome, &progress, &ctx))
-    }
-
-    /// The messages the last finished transfer moved that are still in the source chat, and the request behind them.
-    fn deletable(
-        &self,
-        account: &mut dyn Account,
-    ) -> Result<(TransferRequest, String, Vec<tgferry_core::model::MessageId>), ApiError> {
-        let request = {
-            let slot = lock(&self.inner.transfer)?;
-            if slot.status.state != TransferState::Finished {
-                return Err(ApiError::new(
-                    ErrorCode::NotFinished,
-                    "deleting needs a finished transfer",
-                ));
-            }
-            slot.request.clone().ok_or_else(|| {
-                ApiError::new(ErrorCode::NotFinished, "deleting needs a finished transfer")
-            })?
-        };
-        let chat = find(account, &self.inner.search, request.from, Role::Source)?;
-        let history = account.messages(chat.id).map_err(|e| telegram(&e))?;
-        let state = FileStore::new(
-            self.inner
-                .paths
-                .state_file(&self.state_name(request.from, request.to)),
         )
-        .load()
-        .map_err(|e| files(&e))?;
-        let ids = cleanup::deletable(chat.id, &history, &filter_of(&request.kinds), &state);
-        Ok((request, chat.title, ids))
+        .map_err(|e| e.to_string())?;
+        let status = from_progress(
+            match outcome {
+                Outcome::Finished => TransferState::Finished,
+                Outcome::Interrupted => TransferState::Paused,
+                Outcome::FloodWait { .. } => TransferState::FloodWait,
+            },
+            &progress,
+            &ctx,
+            &mut meter,
+        );
+        self.end_paged(status, outcome, &store, job.to, started_at, &ctx.skipped)
     }
 
-    /// How many moved messages deleting would remove from the source chat. Changes nothing.
-    pub fn delete_preview(&self) -> Result<DeleteInfo, ApiError> {
-        self.with_account(|a| {
-            let (_, title, ids) = self.deletable(a)?;
-            Ok(DeleteInfo {
-                title,
-                count: u32_of(ids.len()),
-            })
-        })
-    }
-
-    /// Delete the moved messages from the source chat for good. The caller passes the count it showed: when the number
-    /// is not the same now, nothing is deleted.
-    pub fn delete_run(&self, input: &DeleteRequest) -> Result<DeleteResult, ApiError> {
-        self.with_account(|a| {
-            let (request, _, ids) = self.deletable(a)?;
-            if u32_of(ids.len()) != input.confirm_count {
-                return Err(ApiError::new(
-                    ErrorCode::ConfirmMismatch,
-                    format!(
-                        "{} messages would be deleted, not {}",
-                        ids.len(),
-                        input.confirm_count
-                    ),
-                ));
-            }
-            let report = cleanup::delete_moved(a, request.from, &ids);
-            lock(&self.inner.search)?.refresh();
-            lock(&self.inner.histories)?.forget(request.from);
-            tracing::info!(
-                requested = report.requested,
-                deleted = report.deleted,
-                "moved messages deleted from the source chat"
-            );
-            Ok(DeleteResult {
-                requested: u32_of(report.requested),
-                deleted: u32_of(report.deleted),
-                failed: u32_of(report.failed()),
-                message: report.error,
-            })
-        })
+    /// End a page-by-page run: tell a flood wait's seconds and keep its report (it has no whole plan: the state file
+    /// is the record), for "save report". Returns the final status.
+    fn end_paged(
+        &self,
+        mut status: TransferStatus,
+        outcome: Outcome,
+        store: &FileStore,
+        to: ChatId,
+        started_at: i64,
+        skipped: &Skipped,
+    ) -> Result<TransferStatus, Box<dyn std::error::Error>> {
+        let state = store.load()?;
+        if let Outcome::FloodWait { seconds } = outcome {
+            status.wait_seconds = Some(seconds);
+        }
+        let ended = match outcome {
+            Outcome::Finished => "finished",
+            Outcome::Interrupted => "stopped",
+            Outcome::FloodWait { .. } => "paused",
+        };
+        let report = Report::from_state(
+            &state,
+            to,
+            ended,
+            started_at,
+            unix_now(),
+            tgferry_core::report::Skipped {
+                duplicates: u64::from(skipped.repeated),
+                expired: u64::from(skipped.expired),
+                by_limit: 0,
+                at_destination: u64::from(skipped.present),
+            },
+        );
+        if let Ok(mut slot) = self.inner.transfer.lock() {
+            slot.report = Some(report);
+        }
+        Ok(status)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn progress(done: usize, total: usize, run_items: usize, bytes_run: u64) -> Progress {
-        Progress {
-            total,
-            done,
-            forwarded: run_items,
-            bytes_done: bytes_run,
-            bytes_run,
-            ..Progress::default()
-        }
-    }
-
-    #[test]
-    fn no_speed_before_the_first_item_or_half_a_second() {
-        let p = progress(0, 10, 0, 0);
-        assert_eq!(estimate(Duration::from_secs(5), &p, 1000), (0, None));
-        let q = progress(1, 10, 1, 100);
-        assert_eq!(estimate(Duration::from_millis(100), &q, 1000), (0, None));
-    }
-
-    #[test]
-    fn the_eta_follows_the_bytes_when_the_plan_has_some() {
-        // 100 bytes in 2 s: 50 B/s; 900 bytes left: 18 s.
-        let p = progress(1, 10, 1, 100);
-        assert_eq!(estimate(Duration::from_secs(2), &p, 1000), (50, Some(18)));
-    }
-
-    #[test]
-    fn the_eta_follows_the_items_for_a_plan_of_text() {
-        // 2 items in 4 s: 0.5 items/s; 8 left: 16 s.
-        let p = progress(2, 10, 2, 0);
-        assert_eq!(estimate(Duration::from_secs(4), &p, 0), (0, Some(16)));
-    }
 
     #[test]
     fn a_start_checks_the_chats_as_they_are_now_not_as_the_picker_saw_them() {

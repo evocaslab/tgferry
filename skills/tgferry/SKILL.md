@@ -56,6 +56,7 @@ After that, replace `just rust-cli` with `cargo run -p tgferry-cli --features mt
 
 - `--json` exists on `paths` and `list` only; `list --json` prints the chat array. The JSON carries no version field
   yet, so do not rely on its shape across releases. `copy` prints text lines.
+- Results are on stdout. Stderr holds the progress (steps, pages, counts, Telegram waits); it is not for parsing.
 - The plan line: `plan: N messages (A albums, U units) (B bytes) by forward|copy; skipped: ...`. `by copy` means a
   protected source: each message is downloaded and re-sent.
 - The result line: `finished|stopped|paused by Telegram for S s, run again later: done/total done (...)`. A pause is a

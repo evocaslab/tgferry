@@ -1,0 +1,4 @@
+id: release--publishes--consumer
+from: release
+to: consumer
+label: "git tag vX.Y.Z, archives with .sha256"

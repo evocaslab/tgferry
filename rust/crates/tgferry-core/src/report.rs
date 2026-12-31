@@ -3,7 +3,6 @@
 //! Only ids, counts, sizes, kinds, times and the short failure reason go in: never a caption, a name, a phone number
 //! or a secret.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -161,6 +160,43 @@ impl Report {
         }
     }
 
+    /// Build the report of a page-by-page run, which has no whole plan: what the state file holds for the pair.
+    /// Every moved message is its own unit (the pages do not keep album membership); the failures are the state's.
+    #[must_use]
+    pub fn from_state(
+        state: &State,
+        destination: ChatId,
+        outcome: &str,
+        started: i64,
+        finished: i64,
+        skipped: Skipped,
+    ) -> Self {
+        Self {
+            destination,
+            started,
+            finished,
+            outcome: outcome.to_owned(),
+            moved: state
+                .done
+                .iter()
+                .map(|&(_, id)| MovedUnit {
+                    first: id,
+                    messages: vec![id],
+                    album: false,
+                })
+                .collect(),
+            skipped,
+            failed: state
+                .failed
+                .iter()
+                .map(|f| FailedItem {
+                    message: f.message,
+                    error: f.reason.clone(),
+                })
+                .collect(),
+        }
+    }
+
     /// The report as text in `format`.
     pub fn render(&self, format: ReportFormat) -> Result<String, ReportError> {
         match format {
@@ -198,21 +234,14 @@ impl Report {
         rows.join("\n") + "\n"
     }
 
-    /// Write the report to `path` atomically (a temp file in the same folder, then a rename).
+    /// Write the report to `path` atomically ([`crate::files::replace`]).
     pub fn write(&self, path: &Path, format: ReportFormat) -> Result<(), ReportError> {
         let io = |source| ReportError::Io {
             path: path.to_path_buf(),
             source,
         };
         let text = self.render(format)?;
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            fs::create_dir_all(dir).map_err(io)?;
-        }
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        fs::write(&tmp, text).map_err(io)?;
-        fs::rename(&tmp, path).map_err(io)
+        crate::files::replace(path, text.as_bytes()).map_err(io)
     }
 }
 

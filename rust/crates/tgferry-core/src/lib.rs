@@ -13,10 +13,12 @@ pub mod cleanup;
 pub mod config;
 pub mod dedupe;
 pub mod fake;
+pub mod files;
 pub mod logging;
 pub mod login;
 pub mod model;
 pub mod overview;
+pub mod pace;
 pub mod paths;
 pub mod plan;
 pub mod present;
@@ -28,6 +30,7 @@ pub mod telegram_map;
 pub mod traits;
 pub mod transfer;
 pub mod version;
+pub mod waits;
 
 #[cfg(feature = "mtproto")]
 pub mod mtproto;

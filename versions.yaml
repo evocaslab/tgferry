@@ -1,0 +1,8 @@
+# The version a release bumps and a tag names: scripts/app-release.sh reads it from rust/Cargo.toml.
+format: versions/0
+parts:
+  - id: release
+    kind: app
+    scheme: semver
+    source: {file: rust/Cargo.toml, key: workspace.package.version}
+    paths: [rust/Cargo.toml, CHANGELOG.md]

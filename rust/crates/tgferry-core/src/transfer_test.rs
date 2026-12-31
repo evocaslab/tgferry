@@ -165,6 +165,80 @@ fn a_flood_wait_too_long_pauses_with_the_state_saved() {
     assert!(store.saves >= 1);
 }
 
+/// Records how many items each save held.
+#[derive(Default)]
+struct SaveLog {
+    inner: MemoryStore,
+    held: Vec<usize>,
+}
+
+impl ResumeStore for SaveLog {
+    fn load(&self) -> Result<crate::resume::State, StoreError> {
+        self.inner.load()
+    }
+
+    fn save(&mut self, state: &crate::resume::State) -> Result<(), StoreError> {
+        self.held.push(state.done.len());
+        self.inner.save(state)
+    }
+}
+
+/// The user presses pause during the wait.
+struct StoppedInTheWait(bool);
+
+impl Sleeper for StoppedInTheWait {
+    fn sleep(&mut self, _: Duration) {
+        self.0 = true;
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0
+    }
+}
+
+#[test]
+fn a_wait_stopped_by_the_user_saves_first_calls_nothing_more_and_loses_nothing() {
+    let mut a = account();
+    let plan = plan_of(&a, OPEN, &ContentFilter::all());
+    a.flood_after = Some((2, 3600));
+    let mut store = SaveLog::default();
+    let policy = Policy {
+        max_flood_wait: Duration::from_secs(7200),
+        ..Policy::default()
+    };
+    let long = Job {
+        policy,
+        save_every: 100,
+        ..job(&plan)
+    };
+    let (out, p) = run(
+        &long,
+        &mut a,
+        &mut store,
+        &mut StoppedInTheWait(false),
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect("run");
+    assert_eq!((out, p.done), (Outcome::FloodWait { seconds: 3600 }, 2));
+    // The first save holds the new send key; the second is the one before the wait: both moved items were on disk
+    // while it ran.
+    assert_eq!(store.held.get(..2), Some(&[0, 2][..]));
+    assert_eq!(a.sent.len(), 2);
+
+    let (out, p) = run(
+        &long,
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect("resume");
+    assert_eq!((out, p.done, p.already), (Outcome::Finished, 3, 2));
+    assert_eq!(a.sent.len(), 3);
+}
+
 #[test]
 fn stop_then_resume_moves_every_item_exactly_once() {
     let mut a = account();
@@ -418,4 +492,235 @@ fn a_group_cut_by_the_date_range_is_moved_whole_or_not_at_all() {
         })
         .sum();
     assert_eq!(moved as u64, plan.messages());
+}
+
+#[test]
+fn a_copied_file_reports_its_bytes_between_the_items() {
+    let mut a = account();
+    a.report_bytes = true;
+    let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    let mut seen = Vec::new();
+    run(
+        &job(&plan),
+        &mut a,
+        &mut MemoryStore::default(),
+        &mut RecordingSleeper::default(),
+        &Control::new(),
+        &mut |p| seen.push(p.file),
+    )
+    .expect("run");
+    let files: Vec<_> = seen.iter().flatten().collect();
+    assert!(files.iter().any(|f| !f.upload && f.done < f.total));
+    assert!(files.iter().any(|f| f.upload && f.done == f.total));
+    // A handled item is reported without a file.
+    assert_eq!(seen.last(), Some(&None));
+}
+
+/// A run that presses stop at the first file progress `when` accepts.
+fn stopped_at(
+    a: &mut FakeAccount,
+    plan: &CopyPlan,
+    store: &mut MemoryStore,
+    when: impl Fn(&FileBytes) -> bool,
+) -> (Outcome, Progress) {
+    a.report_bytes = true;
+    let control = Control::new();
+    run(
+        &job(plan),
+        a,
+        store,
+        &mut RecordingSleeper::default(),
+        &control,
+        &mut |p| {
+            if p.file.as_ref().is_some_and(&when) {
+                control.request_stop();
+            }
+        },
+    )
+    .expect("run")
+}
+
+/// The source message ids of the single copies and of the albums' items, in send order.
+fn copied_ids(a: &FakeAccount) -> Vec<i32> {
+    a.sent
+        .iter()
+        .flat_map(|s| match s {
+            Sent::Copied { message, .. } => vec![*message],
+            Sent::Album { items, .. } => items.iter().map(|item| item.message).collect(),
+            Sent::Forwarded { messages, .. } => messages.clone(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_stop_in_the_middle_of_a_file_sends_nothing_of_it_and_a_resume_sends_it_once() {
+    // Half way down, half way up, and after the last uploaded byte but before the send.
+    let points: [fn(&FileBytes) -> bool; 3] = [
+        |f| !f.upload && f.done < f.total,
+        |f| f.upload && f.done < f.total,
+        |f| f.upload && f.done == f.total,
+    ];
+    for when in points {
+        let mut a = account();
+        let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+        let mut store = MemoryStore::default();
+        let (out, p) = stopped_at(&mut a, &plan, &mut store, when);
+        assert_eq!(out, Outcome::Interrupted);
+        assert_eq!((p.done, p.failed), (0, 0));
+        assert_eq!(a.sent, Vec::new());
+        assert_eq!((store.state.done.len(), store.state.failed.len()), (0, 0));
+        assert!(store.saves > 0);
+
+        let (out, p) = go(&mut a, &plan, &mut store).expect("resume");
+        assert_eq!(out, Outcome::Finished);
+        assert_eq!((p.done, p.already), (2, 0));
+        assert_eq!(copied_ids(&a), vec![1, 2]);
+    }
+}
+
+#[test]
+fn a_send_already_started_is_finished_and_counted() {
+    let mut a = account();
+    let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    let mut store = MemoryStore::default();
+    let control = std::sync::Arc::new(Control::new());
+    a.press_in_send = Some(std::sync::Arc::clone(&control));
+    let (out, p) = run(
+        &job(&plan),
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &control,
+        &mut |_| {},
+    )
+    .expect("run");
+    assert_eq!(out, Outcome::Interrupted);
+    assert_eq!((p.done, store.state.done.len()), (1, 1));
+
+    a.press_in_send = None;
+    let (_, p) = go(&mut a, &plan, &mut store).expect("resume");
+    assert_eq!((p.done, p.already), (2, 1));
+    assert_eq!(copied_ids(&a), vec![1, 2]);
+}
+
+#[test]
+fn a_stop_in_an_album_sends_none_of_it_and_a_resume_sends_it_whole() {
+    let (mut a, id) = album_account(true);
+    let plan = plan_of(&a, id, &ContentFilter::all());
+    let mut store = MemoryStore::default();
+    // The first item of the plan is a single photo: stop in the upload of the album after it.
+    let ups = std::cell::Cell::new(0);
+    let (out, p) = stopped_at(&mut a, &plan, &mut store, |f| {
+        if f.upload && f.done == f.total {
+            ups.set(ups.get() + 1);
+        }
+        ups.get() == 3
+    });
+    assert_eq!(out, Outcome::Interrupted);
+    assert_eq!((p.done, a.sent.len()), (1, 1));
+
+    let (out, _) = go(&mut a, &plan, &mut store).expect("resume");
+    assert_eq!(out, Outcome::Finished);
+    let ids = copied_ids(&a);
+    let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!((ids.len(), unique.len()), (16, 16));
+}
+
+#[test]
+fn a_send_whose_answer_was_lost_is_not_sent_again_by_the_retry() {
+    for chat in [OPEN, PROTECTED] {
+        let mut a = account();
+        let plan = plan_of(&a, chat, &ContentFilter::all());
+        a.lost_replies = 1;
+        let (out, p) = go(&mut a, &plan, &mut MemoryStore::default()).expect("run");
+        assert_eq!((out, p.failed), (Outcome::Finished, 0));
+        let moved: Vec<i32> = a.messages[&chat].iter().map(|m| m.id).collect();
+        assert_eq!(copied_ids(&a), moved);
+    }
+}
+
+#[test]
+fn a_copied_album_whose_answer_was_lost_is_not_sent_again() {
+    let (mut a, id) = album_account(true);
+    let mut plan = plan_of(&a, id, &ContentFilter::all());
+    plan.entries.remove(0);
+    a.lost_replies = 1;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((p.done, p.failed), (3, 0));
+    assert_eq!(copied_ids(&a), (2..=16).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_next_run_knows_a_send_whose_answer_never_came() {
+    let mut a = account();
+    let plan = plan_of(&a, PROTECTED, &ContentFilter::all());
+    let mut failing = plan.clone();
+    failing.entries.truncate(1);
+    // Accepted at the first try, no answer, and no connection for the rest of the attempts.
+    a.lost_replies = 1;
+    a.offline_after_loss = Policy::default().max_attempts - 1;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &failing, &mut store).expect("run");
+    assert_eq!((p.done, p.failed), (0, 1));
+    assert_eq!(copied_ids(&a), vec![1]);
+
+    let (_, p) = go(&mut a, &plan, &mut store).expect("resume");
+    assert_eq!((p.done, p.failed), (2, 0));
+    assert_eq!(copied_ids(&a), vec![1, 2]);
+}
+
+#[test]
+fn an_album_forwarded_in_part_is_failed_never_moved_never_deletable_and_not_sent_again() {
+    let (mut a, id) = album_account(false);
+    let mut plan = plan_of(&a, id, &ContentFilter::all());
+    plan.entries.truncate(2);
+    plan.entries.remove(0);
+    a.drop_from_forwards = 1;
+    let mut store = MemoryStore::default();
+    let (out, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((out, p.done, p.failed), (Outcome::Finished, 0, 1));
+    assert_eq!(p.last_failure, Some((2, "partial")));
+    assert_eq!(copied_ids(&a), vec![2, 3, 4]);
+    let listed: Vec<_> = store
+        .state
+        .failed
+        .iter()
+        .map(|f| (f.message, f.reason.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            (2, "partial"),
+            (3, "partial"),
+            (4, "partial"),
+            (5, "partial")
+        ]
+    );
+    let deletable = |state: &crate::resume::State, a: &FakeAccount| {
+        crate::cleanup::deletable(id, &a.messages[&id], &ContentFilter::all(), state)
+    };
+    assert_eq!(deletable(&store.state, &a), Vec::<i32>::new());
+
+    // The next run sends none of it again and still counts it as failed, listed once.
+    let (_, p) = go(&mut a, &plan, &mut store).expect("again");
+    assert_eq!((p.done, p.failed), (0, 1));
+    assert_eq!(a.sent.len(), 1);
+    assert_eq!(store.state.failed.len(), 4);
+    assert_eq!(deletable(&store.state, &a), Vec::<i32>::new());
+}
+
+#[test]
+fn a_forwarded_album_whose_answer_was_lost_is_left_to_the_user() {
+    // Telegram says only that it saw these ids before, not how many messages arrived.
+    let (mut a, id) = album_account(false);
+    let mut plan = plan_of(&a, id, &ContentFilter::all());
+    plan.entries.truncate(2);
+    plan.entries.remove(0);
+    a.lost_replies = 1;
+    let mut store = MemoryStore::default();
+    let (_, p) = go(&mut a, &plan, &mut store).expect("run");
+    assert_eq!((p.done, p.failed), (0, 1));
+    assert_eq!(a.sent.len(), 1);
+    assert!(store.state.done.is_empty());
 }

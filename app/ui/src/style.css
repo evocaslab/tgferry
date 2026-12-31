@@ -68,14 +68,21 @@ header.bar > * {
   padding: 0 16px;
   box-sizing: border-box;
 }
-header.bar h1 {
-  font-size: 1.25rem;
-  margin: 8px 0;
-}
-header.bar h1.brand {
+header.bar .brand {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 8px 0;
+}
+/* The screen's heading (UiPageHeader), set apart from the content under it. */
+.ui-page__header {
+  margin-bottom: 1.5rem;
+}
+/* The guide as running text at a readable measure. */
+.guide {
+  max-width: 70ch;
 }
 header.bar label {
   display: inline;
@@ -221,13 +228,56 @@ code {
   padding: 0 4px;
   border-radius: 4px;
 }
-/* The small "Copy" button after a value in the guide; a touch target of 32 px, the value stays selectable. */
+/* The "Copy" button of a code block in the guide; a touch target of 32 px, the text stays selectable. */
 .code-copy {
   margin-left: 6px;
   min-height: 32px;
   padding: 0 8px;
   font-size: 0.85em;
   vertical-align: baseline;
+}
+/* The icon after an inline value: small enough to sit in a line of text (WCAG 2.5.8 asks 24 px). */
+.code-copy.icon-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  margin-left: 2px;
+  padding: 0;
+  vertical-align: middle;
+}
+.code-value.nowrap {
+  white-space: nowrap;
+}
+.code-value.nowrap code {
+  overflow-wrap: normal;
+}
+.copy-failed {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+/* An empty date field: WebKit draws today's date in it, which reads as a chosen limit. Hidden until it has focus. */
+input[type="date"].empty:not(:focus)::-webkit-datetime-edit {
+  opacity: 0;
+}
+/* Short fields side by side, each under its label; one column on a phone. */
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16em, 100%), 1fr));
+  align-items: end;
+  gap: 0 16px;
+}
+.fields > div {
+  min-width: 0;
+}
+.fields input {
+  width: 100%;
 }
 .guide .code-block {
   display: flex;
@@ -378,6 +428,23 @@ ul.results button:hover:not(:disabled) {
 ul.results button:focus-visible {
   outline-offset: -2px;
 }
+/* Narrow for its text size (a phone-wide window at big text): a long title wraps into a row taller than the list box,
+   whose buttons could then never be fully on screen. The page scrolls instead of a second box, and the row gives the
+   decorative kind icon's width to the text (the kind is written next to the title). `em` here is the picker's font. */
+.picker {
+  container: picker / inline-size;
+}
+@container picker (max-width: 14em) {
+  ul.results {
+    max-height: none;
+  }
+  ul.results li > button:first-child {
+    padding-inline: 6px;
+  }
+  ul.results li > button:first-child > .icon {
+    display: none;
+  }
+}
 /* A password field with its reveal button (44 px target). */
 .reveal-field {
   display: inline-flex;
@@ -416,6 +483,8 @@ label.check {
   gap: 8px;
   min-height: 32px;
   color: var(--fg);
+  /* The label's text is a flex item, as wide as its longest word: at large text on a narrow phone it must break. */
+  overflow-wrap: anywhere;
 }
 input[type="checkbox"] {
   /* flex: none keeps the box 18 px when a long label wraps beside it (large text squeezed it to nothing). */
@@ -475,6 +544,12 @@ button[aria-busy="true"]::before {
   --ui-activity-border: var(--line);
   --ui-activity-warning: var(--fg);
   --focus-ring: 2px solid var(--accent);
+  /* The kit's page heading and main action. */
+  --ui-ink: var(--fg);
+  --ui-muted: var(--muted);
+  --ui-surface: var(--bg);
+  --ui-primary: var(--accent);
+  --ui-on-primary: var(--accent-fg);
 }
 /* The status bar is the last row of the sticky top bar, so it follows the bar's rule (it scrolls away only when the
    bar would take over a short window). */

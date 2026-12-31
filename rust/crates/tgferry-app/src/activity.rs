@@ -35,12 +35,17 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.session.not_kept",
     "activity.session.removed",
     "activity.session.forgotten",
+    "activity.session.queued",
+    "activity.session.free",
     "activity.chats.fetch",
     "activity.chats.ok",
     "activity.overview.fetch",
     "activity.overview.ok",
     "activity.preview.fetch",
     "activity.preview.ok",
+    "activity.preview.cancel",
+    "activity.preview.cancel_asked",
+    "activity.preview.continued",
     "activity.plan.fetch",
     "activity.plan.ok",
     "activity.count.start",
@@ -58,10 +63,20 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.transfer.run",
     "activity.transfer.planned",
     "activity.transfer.paged",
+    "activity.transfer.reading",
     "activity.transfer.progress",
     "activity.transfer.finished",
     "activity.transfer.paused",
     "activity.transfer.flood_paused",
+    "activity.transfer.waiting",
+    "activity.transfer.cancel_request",
+    "activity.transfer.cancel_asked",
+    "activity.transfer.cancelled",
+    "activity.wait.over",
+    "activity.wait.cancelled",
+    "activity.wait.restored",
+    "activity.wait.unreadable",
+    "activity.wait.newer",
     "activity.transfer.pause_request",
     "activity.transfer.pause_asked",
     "activity.transfer.reset",
@@ -70,7 +85,12 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.transfer.copy_instead",
     "activity.item.failed",
     "activity.retry.flood",
+    "activity.wait.count",
+    "activity.wait.risk",
+    "activity.wait.resume",
     "activity.retry.temporary",
+    "activity.delete.cancel",
+    "activity.delete.cancel_asked",
     "activity.delete.count",
     "activity.delete.counted",
     "activity.delete.run",
@@ -250,6 +270,11 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
             "activity.preview.fetch",
             From(|v| ("activity.preview.ok", vec![num(v, "selected")])),
         ),
+        "preview_cancel" => (
+            K::Preview,
+            "activity.preview.cancel",
+            Plain("activity.preview.cancel_asked"),
+        ),
         "plan_list" => (
             K::Preview,
             "activity.plan.fetch",
@@ -280,18 +305,30 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
             "activity.transfer.pause_request",
             Plain("activity.transfer.pause_asked"),
         ),
+        "transfer_cancel" => (
+            K::Transfer,
+            "activity.transfer.cancel_request",
+            Plain("activity.transfer.cancel_asked"),
+        ),
         "transfer_reset" => (
             K::Transfer,
             "activity.transfer.reset",
             Plain("activity.transfer.reset_ok"),
         ),
+        _ => return delete_command(name),
+    };
+    Some(CommandNotes { kind, start, ok })
+}
+
+/// [`for_command`] of the commands that delete the moved messages.
+fn delete_command(name: &str) -> Option<CommandNotes> {
+    use OkText::{From, Plain};
+    let (start, ok) = match name {
         "delete_preview" => (
-            K::Delete,
             "activity.delete.count",
             From(|v| ("activity.delete.counted", vec![num(v, "count")])),
         ),
         "delete_run" => (
-            K::Delete,
             "activity.delete.run",
             From(|v| {
                 (
@@ -300,8 +337,13 @@ pub fn for_command(name: &str) -> Option<CommandNotes> {
                 )
             }),
         ),
+        "delete_cancel" => (
+            "activity.delete.cancel",
+            Plain("activity.delete.cancel_asked"),
+        ),
         _ => return None,
     };
+    let kind = ActivityKind::Delete;
     Some(CommandNotes { kind, start, ok })
 }
 
@@ -350,6 +392,10 @@ pub fn transfer_end(status: &TransferStatus) -> Note {
             detail: status.message.clone(),
             ..Note::new(Transfer, ActivityPhase::Error, "activity.transfer.failed")
         },
+        TransferState::Waiting => {
+            Note::new(Transfer, ActivityPhase::Retry, "activity.transfer.waiting")
+                .args([status.wait_seconds.unwrap_or(0)])
+        }
         TransferState::Paused | TransferState::Idle | TransferState::Running => {
             Note::new(Transfer, ActivityPhase::Cancel, "activity.transfer.paused")
                 .args([status.done, status.total])

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UiPageHeader } from "@evocaslab/ui/pages";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type {
   ApiError,
@@ -7,20 +8,26 @@ import type {
   CountStatus,
   DeleteInfo,
   DeleteResult,
+  DeleteStatus,
   PlanList,
   PreviewInfo,
+  SavedPosition,
   TransferStatus,
 } from "../api/generated";
 import {
   countCancel,
   countStart,
   countStatus,
+  deleteCancel,
   deletePreview,
   deleteRun,
+  deleteStatus,
   planList,
   preview,
   reportSave,
+  savedPosition,
   toApiError,
+  transferCancel,
   transferPause,
   transferReset,
   transferResume,
@@ -28,22 +35,27 @@ import {
   transferStatus,
 } from "../api/queries";
 import { loadBuildInfo } from "../buildInfo";
-import { buildReport } from "../copyDetails";
+import { buildReport, skippedLines } from "../copyDetails";
+import { clock, countdown } from "../countdown";
 import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 import ChatOverviewCard from "./ChatOverviewCard.vue";
 import ChatPicker from "./ChatPicker.vue";
 import CopyButton from "./CopyButton.vue";
 import ErrorBox from "./ErrorBox.vue";
+import ReadWait from "./ReadWait.vue";
+import { lastChat, rememberChat } from "../lastChats";
 
 /** The report text for the copy button: the status as plain lines, plus version and commit. */
 async function reportText(): Promise<string> {
   return status.value ? buildReport(status.value, t, await loadBuildInfo()) : "";
 }
 
+const header = computed(() => ({ title: t("transfer.title"), subtitle: t("transfer.subtitle") }));
 const fromLabel = computed(() => t("transfer.from"));
 const toLabel = computed(() => t("transfer.to"));
 const reportLabel = computed(() => t("copy.report"));
+const byKindLabel = computed(() => t("transfer.by_kind"));
 // Three steps: pick the source, pick the destination, then choose what to move (a dry-run preview before Start).
 const status = ref<TransferStatus | null>(null);
 const info = ref<PreviewInfo | null>(null);
@@ -54,6 +66,10 @@ const error = ref<ApiError | null>(null);
 const source = ref<ChatRow | null>(null);
 const target = ref<ChatRow | null>(null);
 const ticked = ref<ContentType[]>([]);
+const lastFrom = lastChat("from");
+const lastTo = lastChat("to");
+watch(source, (row) => rememberChat("from", row));
+watch(target, (row) => rememberChat("to", row));
 const copyWithoutLabel = ref(false);
 // Optional period (YYYY-MM-DD, as the date inputs give it); an empty field is open on that side.
 const since = ref("");
@@ -79,6 +95,42 @@ const limits = computed(() => ({
 const hasLimits = computed(
   () => hasRange.value || limits.value.maxMessages.trim() !== "" || limits.value.maxMegabytes.trim() !== "",
 );
+// Big chats: a page size or a search reads the source by pages with a resume cursor (no caps then).
+const pageSize = ref<number | string>("");
+const searchText = ref("");
+const restart = ref(false);
+const paged = computed(() => String(pageSize.value).trim() !== "" || searchText.value.trim() !== "");
+const pagedState = computed(() => ({
+  pageSize: String(pageSize.value),
+  search: searchText.value,
+  restart: restart.value,
+}));
+// What is saved for this source and destination; a late answer for an older choice is dropped.
+const position = ref<SavedPosition | null>(null);
+let positionAsked = 0;
+async function loadPosition(): Promise<void> {
+  const asked = ++positionAsked;
+  const chat = source.value?.id;
+  const dest = target.value?.id;
+  if (chat === undefined || dest === undefined) {
+    position.value = null;
+    return;
+  }
+  try {
+    const result = await savedPosition(chat, dest, ticked.value, limits.value, searchText.value);
+    if (asked === positionAsked) position.value = result;
+  } catch {
+    // A bad date or an unreadable file: Start reports it, the line is left out.
+    if (asked === positionAsked) position.value = null;
+  }
+}
+const positionText = computed(() => {
+  const p = position.value;
+  if (p === null) return null;
+  const at = p.saved_at_ms === null ? "" : new Date(p.saved_at_ms).toLocaleString();
+  if (p.kind === "this_choice") return t("transfer.position.here", p.after ?? 0, at);
+  return t(p.kind === "other_choice" ? "transfer.position.other" : "transfer.position.none");
+});
 // The list view of the plan (one line per unit), closed until asked for.
 const showList = ref(false);
 const listing = ref<PlanList | null>(null);
@@ -95,7 +147,38 @@ const from = computed(() => source.value?.id ?? null);
 const to = computed(() => target.value?.id ?? null);
 const state = computed(() => status.value?.state ?? "idle");
 const ended = computed(() => ["finished", "paused", "flood_wait"].includes(state.value));
-const running = computed(() => state.value === "running");
+// Telegram asked to wait: the transfer is still on (it continues by itself), so the choices stay locked.
+const waiting = computed(() => state.value === "waiting");
+const running = computed(() => state.value === "running" || waiting.value);
+const AUTO_KEY = "tgferry.auto_continue";
+const autoContinue = ref(readAutoContinue());
+function readAutoContinue(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+watch(autoContinue, (on) => {
+  try {
+    localStorage.setItem(AUTO_KEY, on ? "on" : "off");
+  } catch {
+    // Not saved; the choice still works for this run.
+  }
+});
+// The countdown of a wait: the clock of this machine, ticked by the status timer.
+const now = ref(Date.now());
+const waitText = computed(() => {
+  const at = status.value?.resume_at_ms ?? null;
+  const line = countdown(waiting.value ? "transfer.countdown" : "transfer.countdown_manual", at, now.value);
+  if (line !== null || at === null) return line;
+  return waiting.value ? null : t("transfer.wait_ended");
+});
+const waitsText = computed(() => {
+  const count = status.value?.waits_last_hour ?? 0;
+  return count > 0 ? t("transfer.waits_last_hour", String(count)) : null;
+});
+const atRisk = computed(() => status.value?.at_risk ?? false);
 const canResume = computed(() => ["paused", "flood_wait", "failed"].includes(state.value));
 const ready = computed(
   () => from.value !== null && to.value !== null && from.value !== to.value && ticked.value.length > 0,
@@ -150,6 +233,12 @@ const count = ref<CountStatus | null>(null);
 let countTimer: ReturnType<typeof setInterval> | undefined;
 const counting = computed(() => count.value?.state === "running");
 const partial = computed(() => info.value !== null && !info.value.complete && !previewStale.value);
+// A wait Telegram asked for during the count: it goes on by itself.
+const countWait = computed(() =>
+  counting.value ? countdown("transfer.countdown", count.value?.resume_at_ms ?? null, now.value) : null,
+);
+// A count being started: the chat is looked up first, and that may have to wait too.
+const countStarting = ref(false);
 const countText = computed(() => {
   const c = count.value;
   if (c === null) return null;
@@ -178,7 +267,9 @@ function takeCount(next: CountStatus | undefined): void {
 async function askCountAll(): Promise<void> {
   if (from.value === null || counting.value) return;
   const chat = from.value;
+  countStarting.value = true;
   takeCount(await guard(() => countStart(chat), true));
+  countStarting.value = false;
   if (!counting.value || countTimer !== undefined) return;
   countTimer = setInterval(() => {
     void guard(countStatus, false).then(takeCount);
@@ -224,6 +315,12 @@ async function loadPreview(): Promise<void> {
 async function loadList(byUser: boolean): Promise<void> {
   const asked = ++listAsked;
   if (from.value === null) return;
+  if (ticked.value.length === 0) {
+    // Nothing ticked is nothing to list (the app refuses a plan with no type).
+    listing.value = null;
+    loadingList.value = false;
+    return;
+  }
   const chat = from.value;
   const dest = to.value ?? undefined;
   loadingList.value = true;
@@ -262,20 +359,33 @@ function selectChat(): void {
   if (counting.value) void guard(countCancel, false);
   stopCountPolling();
   count.value = null;
-  // The default is no type: a long chat is moved by picking the types, never by accident (the saved choice returns).
+  // The default is every type (nothing is moved before Start); a saved choice, an empty one too, returns.
   ticked.value = loadTicked();
   void loadPreview();
 }
 
 const TICKED_KEY = "tgferry.ticked";
+// A Record, so a new content type in the generated union fails the type check until it is listed here.
+const ALL_KINDS = Object.keys({
+  text: true,
+  photo: true,
+  video: true,
+  document: true,
+  voice_note: true,
+  audio: true,
+  sticker_gif: true,
+  link: true,
+  poll_or_location: true,
+  other: true,
+} satisfies Record<ContentType, true>) as ContentType[];
 
 /** The last ticked types, kept in this browser profile (a convenience: no storage gives none). */
 function loadTicked(): ContentType[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(TICKED_KEY) ?? "[]");
-    return Array.isArray(saved) ? (saved.filter((k) => typeof k === "string") as ContentType[]) : [];
+    const saved: unknown = JSON.parse(localStorage.getItem(TICKED_KEY) ?? "null");
+    return Array.isArray(saved) ? (saved.filter((k) => typeof k === "string") as ContentType[]) : [...ALL_KINDS];
   } catch {
-    return [];
+    return [...ALL_KINDS];
   }
 }
 
@@ -298,20 +408,47 @@ function tickAll(on: boolean): void {
   setTicked(on ? (info.value?.kinds ?? []).filter((k) => previewStale.value || k.count > 0).map((k) => k.kind) : []);
 }
 
-/** Seconds as h:mm:ss or m:ss (language neutral). */
-function clock(total: number): string {
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = String(total % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
-}
-
 // Optional deletion: off until the user asks, then an explicit tick with the count shown.
 const deleteInfo = ref<DeleteInfo | null>(null);
 const deleteResult = ref<DeleteResult | null>(null);
 const deleteError = ref<ApiError | null>(null);
 const deleteConfirmed = ref(false);
 const deleting = ref(false);
+
+// Both steps read the whole source chat: show how far they are while the call is out.
+const deleteStep = ref<DeleteStatus | null>(null);
+let deleteTimer: ReturnType<typeof setInterval> | undefined;
+watch(deleting, (busy) => {
+  clearInterval(deleteTimer);
+  deleteStep.value = null;
+  if (!busy) return;
+  deleteTimer = setInterval(() => {
+    // A missed poll is no error of the step itself; the next one tries again.
+    void deleteStatus().then(
+      (s) => {
+        if (deleting.value) deleteStep.value = s;
+      },
+      () => undefined,
+    );
+  }, 500);
+});
+onBeforeUnmount(() => clearInterval(deleteTimer));
+const deleteWait = computed(() =>
+  countdown("transfer.countdown", deleteStep.value?.resume_at_ms ?? null, now.value),
+);
+const deleteText = computed(() => {
+  const s = deleteStep.value;
+  if (!s) return null;
+  if (s.reading !== null) return t("transfer.delete.reading", s.reading);
+  return s.total > 0 ? t("transfer.delete.progress", s.deleted, s.total) : null;
+});
+async function stopDelete(): Promise<void> {
+  try {
+    await deleteCancel();
+  } catch (e) {
+    deleteError.value = toApiError(e);
+  }
+}
 
 async function checkDelete(): Promise<void> {
   if (deleting.value) return;
@@ -351,7 +488,15 @@ async function start(): Promise<void> {
   try {
     reportSaved.value = null;
     reportError.value = null;
-    await run(() => transferStart(from.value ?? 0, to.value ?? 0, ticked.value, copyWithoutLabel.value, limits.value));
+    await run(() => transferStart(
+      from.value ?? 0,
+      to.value ?? 0,
+      ticked.value,
+      copyWithoutLabel.value,
+      limits.value,
+      pagedState.value,
+      autoContinue.value,
+    ));
   } finally {
     starting.value = false;
   }
@@ -382,6 +527,9 @@ watch(ended, (now) => {
   }
 });
 
+// The position follows the choice, and what a run that starts, ends or is reset leaves behind.
+watch([from, to, ticked, since, until, searchText, state], () => void loadPosition());
+
 // Both chats picked: the user's next step is step 3, so focus moves there (its legend is read out).
 const whatStep = ref<HTMLFieldSetElement | null>(null);
 watch(to, async (id) => {
@@ -396,6 +544,7 @@ watch(to, async (id) => {
 onMounted(() => {
   void poll();
   timer = setInterval(() => {
+    now.value = Date.now();
     if (running.value) void poll();
   }, 500);
 });
@@ -407,17 +556,17 @@ onBeforeUnmount(() => {
 
 <template>
   <section>
-    <h2>{{ t("transfer.title") }}</h2>
+    <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <ErrorBox v-if="error" :error="error" :focus="errorByUser" />
     <form class="card" @submit.prevent="start">
       <fieldset class="step">
         <legend>{{ t("transfer.step.from") }}</legend>
-        <ChatPicker id="from" v-model="source" :label="fromLabel" :exclude="to" :disabled="running" autofocus />
+        <ChatPicker id="from" v-model="source" :label="fromLabel" :exclude="to" :disabled="running" :remembered="lastFrom" autofocus />
         <ChatOverviewCard v-if="from !== null" :chat="from" />
       </fieldset>
       <fieldset v-if="source" class="step">
         <legend>{{ t("transfer.step.to") }}</legend>
-        <ChatPicker id="to" v-model="target" :label="toLabel" :exclude="from" :disabled="running" autofocus destination />
+        <ChatPicker id="to" v-model="target" :label="toLabel" :exclude="from" :disabled="running" :remembered="lastTo" autofocus destination />
         <p class="muted">{{ t("transfer.to.help") }}</p>
       </fieldset>
 
@@ -425,8 +574,9 @@ onBeforeUnmount(() => {
         <legend>{{ t("transfer.step.what") }}</legend>
         <p class="muted">{{ t("transfer.dry_run") }}</p>
         <p v-if="loadingPreview" class="muted" role="status">{{ t("common.loading") }}</p>
-        <p v-if="countText" class="muted" role="status">
-          {{ countText }}
+        <ReadWait :active="loadingPreview || loadingList || countStarting" />
+        <p v-if="countText" class="muted" :role="countWait ? 'timer' : 'status'">
+          {{ countWait ?? countText }}
           <button v-if="counting" type="button" @click="cancelCount">{{ t("transfer.count_cancel") }}</button>
         </p>
         <p v-if="partial && !counting" class="muted">
@@ -457,34 +607,95 @@ onBeforeUnmount(() => {
         <div role="group" aria-labelledby="range-label" aria-describedby="range-help">
           <p id="range-label" class="muted">{{ t("transfer.range") }}</p>
           <p id="range-help" class="muted">{{ t("transfer.range.help") }}</p>
-          <label for="since">{{ t("transfer.since") }}</label>
-          <input id="since" v-model="since" type="date" :max="until || undefined" :disabled="running" />
-          <label for="until">{{ t("transfer.until") }}</label>
-          <input id="until" v-model="until" type="date" :min="since || undefined" :disabled="running" />
+          <div class="fields">
+            <div>
+              <label for="since">{{ t("transfer.since") }}</label>
+              <input
+                id="since"
+                v-model="since"
+                type="date"
+                :class="{ empty: !since }"
+                :max="until || undefined"
+                :disabled="running"
+              />
+            </div>
+            <div>
+              <label for="until">{{ t("transfer.until") }}</label>
+              <input
+                id="until"
+                v-model="until"
+                type="date"
+                :class="{ empty: !until }"
+                :min="since || undefined"
+                :disabled="running"
+              />
+            </div>
+          </div>
         </div>
         <div role="group" aria-labelledby="caps-label" aria-describedby="caps-help">
           <p id="caps-label" class="muted">{{ t("transfer.caps") }}</p>
           <p id="caps-help" class="muted">{{ t("transfer.caps.help") }}</p>
-          <label for="max-messages">{{ t("transfer.max_messages") }}</label>
-          <input
-            id="max-messages"
-            v-model.lazy="maxMessages"
-            type="number"
-            min="1"
-            step="1"
-            inputmode="numeric"
-            :disabled="running"
-          />
-          <label for="max-megabytes">{{ t("transfer.max_megabytes") }}</label>
-          <input
-            id="max-megabytes"
-            v-model.lazy="maxMegabytes"
-            type="number"
-            min="0"
-            step="any"
-            inputmode="decimal"
-            :disabled="running"
-          />
+          <div class="fields">
+            <div>
+              <label for="max-messages">{{ t("transfer.max_messages") }}</label>
+              <input
+                id="max-messages"
+                v-model.lazy="maxMessages"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                :disabled="running || paged"
+              />
+            </div>
+            <div>
+              <label for="max-megabytes">{{ t("transfer.max_megabytes") }}</label>
+              <input
+                id="max-megabytes"
+                v-model.lazy="maxMegabytes"
+                type="number"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                :disabled="running || paged"
+              />
+            </div>
+          </div>
+        </div>
+        <div role="group" aria-labelledby="paged-label" aria-describedby="paged-help">
+          <p id="paged-label" class="muted">{{ t("transfer.paged") }}</p>
+          <p id="paged-help" class="muted">{{ t("transfer.paged.help") }}</p>
+          <div class="fields">
+            <div>
+              <label for="page-size">{{ t("transfer.page_size") }}</label>
+              <input
+                id="page-size"
+                v-model.lazy="pageSize"
+                type="number"
+                min="20"
+                step="1"
+                inputmode="numeric"
+                :disabled="running"
+              />
+            </div>
+            <div>
+              <label for="search-text">{{ t("transfer.search") }}</label>
+              <input id="search-text" v-model="searchText" type="search" :disabled="running" />
+            </div>
+          </div>
+          <p id="position-help" class="muted">{{ t("transfer.position.help") }}</p>
+          <p v-if="positionText" class="position">{{ positionText }}</p>
+          <p v-if="position && position.moved > 0" class="muted">{{ t("transfer.position.moved", position.moved) }}</p>
+          <label class="check">
+            <input
+              v-model="restart"
+              type="checkbox"
+              :disabled="running || !paged"
+              :aria-describedby="paged ? undefined : 'restart-why'"
+            />
+            {{ t("transfer.restart") }}
+          </label>
+          <p v-if="!paged" id="restart-why" class="muted">{{ t("transfer.restart.why") }}</p>
         </div>
         <div role="group" aria-labelledby="paging-label" aria-describedby="paging-help">
           <p id="paging-label" class="muted">{{ t("transfer.paging") }}</p>
@@ -551,6 +762,10 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
+      <label class="check">
+        <input v-model="autoContinue" type="checkbox" :disabled="running" />
+        {{ t("transfer.auto_continue") }}
+      </label>
       <div class="actions">
         <button class="primary with-icon" type="submit" :disabled="running || !ready || canResume" :aria-busy="starting">
           <AppIcon name="play" /> {{ t("transfer.start") }}
@@ -561,24 +776,64 @@ onBeforeUnmount(() => {
         <button type="button" class="with-icon" :disabled="!canResume" @click="run(transferResume)">
           <AppIcon name="play" /> {{ t("transfer.resume") }}
         </button>
+        <button type="button" class="with-icon" :disabled="!running" @click="run(transferCancel)">
+          {{ t("transfer.cancel") }}
+        </button>
         <button type="button" class="with-icon" :disabled="running" @click="run(transferReset)">
           <AppIcon name="reset" /> {{ t("transfer.reset") }}
         </button>
       </div>
     </form>
+    <!-- A timer is not read out every second; the state below says once that it waits. -->
+    <p v-if="waitText" class="card" role="timer">{{ waitText }}</p>
+    <p v-if="atRisk" class="error with-icon" role="alert"><AppIcon name="alert" /> {{ t("transfer.at_risk") }}</p>
+    <p v-if="waitsText" class="muted">{{ waitsText }}</p>
     <div v-if="status" class="card" role="status" :aria-busy="running">
       <p>
-        <strong>{{ t(`transfer.state.${status.state}`) }}</strong>
-        <span v-if="status.wait_seconds"> - {{ t("transfer.wait", status.wait_seconds) }}</span>
+        <strong>{{ t(status.reading === null ? `transfer.state.${status.state}` : "transfer.phase.reading") }}</strong>
       </p>
-      <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
-      <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
+      <!-- While the source is read the total is not known: the bar moves without a value, next to the count. -->
+      <template v-if="status.reading !== null">
+        <progress aria-labelledby="progress-text"></progress>
+        <p id="progress-text">{{ t("transfer.reading", status.reading) }}</p>
+      </template>
+      <template v-else>
+        <progress aria-labelledby="progress-text" :value="status.done" :max="Math.max(status.total, 1)"></progress>
+        <p id="progress-text">{{ t("transfer.progress", status.done, status.total) }}</p>
+      </template>
+      <p v-if="running && status.reading_page !== null" class="muted">
+        {{ t("transfer.reading_page", status.reading_page) }}
+      </p>
+      <p v-if="running && status.reading_destination !== null" class="muted">
+        {{ t("transfer.reading_destination", status.reading_destination) }}
+      </p>
+      <p v-if="status.chunk !== null" class="muted">
+        {{
+          status.chunks === null
+            ? t("transfer.chunk", status.chunk)
+            : t("transfer.chunk_of", status.chunk, status.chunks)
+        }}
+      </p>
+      <ul v-if="status.kinds.length > 0" class="muted" :aria-label="byKindLabel">
+        <li v-for="k in status.kinds" :key="k.kind">
+          {{ t("transfer.kind_progress", t(`content.${k.kind}`), k.done, k.total) }}
+        </li>
+      </ul>
       <p class="muted">
         {{ t("transfer.forwarded", status.forwarded) }}, {{ t("transfer.reuploaded", status.reuploaded) }},
         {{ t("transfer.failed", status.failed) }}
       </p>
       <p v-if="status.bytes_total > 0" class="muted">
         {{ t("transfer.size", t("common.bytes", status.bytes_done), t("common.bytes", status.bytes_total)) }}
+      </p>
+      <p v-if="running && (status.file?.total ?? 0) > 0 && status.file" class="muted">
+        {{
+          t(
+            status.file.uploading ? "transfer.file_sending" : "transfer.file_fetching",
+            t("common.bytes", status.file.done),
+            t("common.bytes", status.file.total),
+          )
+        }}
       </p>
       <p v-if="running && status.speed_bps > 0" class="muted">
         {{ t("transfer.speed", t("common.speed", status.speed_bps)) }}
@@ -587,7 +842,7 @@ onBeforeUnmount(() => {
         </template>
       </p>
       <p v-if="status.elapsed_seconds > 0" class="muted">{{ t("transfer.elapsed", clock(status.elapsed_seconds)) }}</p>
-      <p v-if="status.skipped > 0" class="muted">{{ t("transfer.skipped", status.skipped) }}</p>
+      <p v-for="line in skippedLines(status, t)" :key="line" class="muted">{{ line }}</p>
       <p v-if="status.already_done > 0" class="muted">{{ t("transfer.already", status.already_done) }}</p>
       <p v-if="status.message" class="muted">{{ status.message }}</p>
       <p v-if="status.state !== 'idle'">
@@ -607,12 +862,17 @@ onBeforeUnmount(() => {
     </form>
 
     <form v-if="state === 'finished'" class="card" @submit.prevent="runDelete">
-      <h3>{{ t("transfer.delete.title") }}</h3>
+      <h2>{{ t("transfer.delete.title") }}</h2>
       <p class="muted">{{ t("transfer.delete.help") }}</p>
       <ErrorBox v-if="deleteError" :error="deleteError" focus />
       <button type="button" :disabled="deleting" :aria-busy="deleting" @click="checkDelete">
         {{ t("transfer.delete.check") }}
       </button>
+      <template v-if="deleting">
+        <button type="button" @click="stopDelete">{{ t("transfer.delete.stop") }}</button>
+        <p v-if="deleteText" role="status">{{ deleteText }}</p>
+        <p v-if="deleteWait" role="timer">{{ deleteWait }}</p>
+      </template>
       <template v-if="deleteInfo">
         <p v-if="deleteInfo.count === 0" class="muted">{{ t("transfer.delete.none") }}</p>
         <template v-else>

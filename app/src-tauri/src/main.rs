@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use tauri::State;
+use tauri_plugin_notification::NotificationExt;
 use tgferry_app::App;
 use tgferry_app::commands::dispatch;
 use tgferry_app::dto::ApiError;
@@ -30,7 +31,22 @@ fn main() {
     let _guard = init_logging(&paths.logs);
     let app = App::new(paths, demo);
     app.install_panic_note();
+    let notified = App::clone(&app);
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .setup(move |shell| {
+            let handle = shell.handle().clone();
+            notified.set_notifier(move |title, body| {
+                // A desktop without a notification service refuses: the window still shows it all.
+                let _ = handle
+                    .notification()
+                    .builder()
+                    .title(title)
+                    .body(body)
+                    .show();
+            });
+            Ok(())
+        })
         .manage(app)
         .invoke_handler(tauri::generate_handler![call])
         .run(tauri::generate_context!());

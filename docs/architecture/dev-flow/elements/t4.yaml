@@ -1,0 +1,8 @@
+id: t4
+kind: container
+name: "T4 nightly: just app-e2e (Playwright axe, keyboard, 200 % text), just rust-deny, blocks nothing"
+parent: tgferry
+tech: "GitHub Actions"
+tags: [final]
+sources:
+  - {kind: file, ref: .github/workflows/nightly.yml}

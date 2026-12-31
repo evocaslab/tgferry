@@ -11,6 +11,419 @@ versioning: [SemVer](https://semver.org/).
   `transfer_start` command takes `page_size`, `search` and `restart` and runs the same paged copy as the CLI
   (`chunk::run`), page by page with a saved cursor; the guide names them
   (B-261205-tgferry-chunks-app-screen).
+## [0.2.65] - 2026-12-28
+
+### Changed
+
+- chore(deps): take @evocaslab/ui 0.83.1 (5f5ba06)
+
+## [0.2.64] - 2026-12-28
+
+### Fixed
+
+- A message that arrived but whose answer was lost on the way (a dropped connection, a crash) is not sent a second time:
+  every attempt and every resumed run uses the same send id, which Telegram does not deliver twice.
+- An album that Telegram forwarded only in part is no longer counted as moved. It is listed as failed with the reason
+  `partial`, is never offered for deletion and is not sent again by itself.
+
+## [0.2.63] - 2026-12-27
+
+### Fixed
+
+- At 200 % text on a narrow phone, the transfer screen no longer scrolls sideways.
+
+## [0.2.62] - 2026-12-27
+
+### Changed
+
+- refactor: write kept files through the shared atomic write (1d586f6)
+
+## [0.2.61] - 2026-12-27
+
+### Changed
+
+- Shared UI kit 0.82.0 (was 0.79.0), with the kit's latest accessibility and layout fixes.
+- Settings, keys, reports and transfer state are now saved by replacing the whole file, so a crash or a power cut cannot
+  leave one half-written. A `config.yaml` that is a symbolic link is replaced by a regular file on the next save.
+
+## [0.2.60] - 2026-12-25
+
+### Changed
+
+- Every screen starts with a clear heading and a line that says what it is for; the guide has a button that opens the
+  login screen (shared UI kit 0.78.0 page layout).
+
+## [0.2.59] - 2026-12-25
+
+### Changed
+
+- chore: shared UI kit 0.77.0 (e31d058)
+- brand: name the kit profile (web) (1fba7dd)
+
+## [0.2.58] - 2026-12-24
+
+### Changed
+
+- chore: the gate action takes pnpm from packageManager too (d20a890)
+- docs: the dev-flow model says where the workflows take the pnpm version (e36fc3f)
+- chore: pin pnpm by packageManager, not by the lock file (e6cd932)
+
+## [0.2.57] - 2026-12-24
+
+### Changed
+
+- Shared UI kit 0.74.0: the About screen shows the build and date once, and a long value in the status bar wraps instead
+  of being cut off
+
+## [0.2.56] - 2026-12-24
+
+### Changed
+
+- docs: link the CHANGELOG from the README, so dossier check passes (37a3052)
+- fix(ci): run the release test by a relative path, so the gate works on Windows (4637040)
+- chore(deps-dev): bump the minor-and-patch group across 1 directory with 4 updates (486bf0e)
+- ci: install-action 2.91.2, drop the Windows unzip shim (d022517)
+- chore(deps): bump install-action to 2.91.2 and setup-uv to 10.4.2 (68c9c66)
+- chore(deps): bump the minor-and-patch group across 1 directory with 3 updates (463a4a0)
+
+## [0.2.55] - 2026-12-23
+
+### Changed
+
+- docs(dev-flow): the model names the autofix workflow (f981f49)
+- ci: commit every possible auto-fix on pull requests (ac0fc3f)
+- docs: README front door (maturity line and links for dossier front-door) (9e6b00f)
+- ci: run cargo-deny in the nightly workflow (158537e)
+- chore(deps): bump https://github.com/evocaslab/dossier (#41) (7952530)
+- docs: dev-flow model names when a release is made (30e4e35)
+- ci: auto-release skips build settings and dev dependencies (9ba6cbb)
+- Dependabot: no cooldown for our own packages (da82766)
+- Verify rustup-init and Node downloads by pinned sha256 in the bundle Dockerfile (5d5a90d)
+- chore(deps): bump tokio in /rust in the minor-and-patch group (5fbda28)
+
+## [0.2.54] - 2026-12-22
+
+### Fixed
+
+- A wait Telegram asks for at login, logout, the start of a transfer or the delete check now counts toward "waits in the last hour" and the account-at-risk warning
+
+## [0.2.53] - 2026-12-22
+
+### Added
+
+- The chat pickers list the chats pinned in Telegram first and mark them; starred chats follow, an old one too, so
+  both are picked with one click (B-261207-tgferry-pinned-chats).
+
+## [0.2.52] - 2026-12-22
+
+### Changed
+
+- Bump serde-saphyr to 3.0 (lock 3.1.0) (b12b015)
+
+## [0.2.51] - 2026-12-21
+
+### Changed
+
+- Paged run report: keep the end-of-run code under the function line limit (24134c1)
+- A page-by-page run keeps a report that can be saved (6450748)
+
+## [0.2.50] - 2026-12-21
+
+### Changed
+
+- The About tab uses the shared UI kit's About panel (logo, version and build, copy diagnostics) and an info icon;
+  the kit is updated to 0.73.0 (B-261207-tgferry-shared-ui-about).
+
+## [0.2.49] - 2026-12-20
+
+### Changed
+
+- brand: asset form brandforge 0.2.0 accepts, the logo master inside brand/ (B-261219-brand-kits-fix-schema, R-2612101811-e383) (5ed5ffa)
+
+## [0.2.48] - 2026-12-19
+
+### Changed
+
+- The app counts the chats it lists for a search and the destination messages it reads for a preview or a run, and each
+  of these reads can be stopped.
+- A flood wait while checking what may be deleted shows the time left.
+- Pause, Cancel and Ctrl+C now also cut short the wait before a retry after a temporary failure.
+
+## [0.2.47] - 2026-12-18
+
+### Changed
+
+- chore(deps): 7 day release cooldown for pnpm and Cargo (343f9d1)
+
+## [0.2.46] - 2026-12-18
+
+### Changed
+
+- chore(deps): minor and patch updates, npm dev tools and Cargo.lock (e877b94)
+- docs: the dev-flow diagram names the user stories check at commit (f334ecd)
+- chore: check user stories name existing tests (dossier 0.3.0 hook) (bbb155e)
+
+## [0.2.45] - 2026-12-18
+
+### Changed
+
+- Pause and Cancel in the app, and the first Ctrl+C in the command line, now stop the download or upload of the file in
+  progress; it is not counted as moved and is moved again on resume. A message Telegram is already sending is finished.
+- The command line shows a count while it lists the chats and while it reads the destination's newest messages, and
+  Ctrl+C stops both.
+
+## [0.2.44] - 2026-12-18
+
+### Fixed
+
+- A page-by-page transfer in the app now shows how many messages it left out as repeated, expired or already in the
+  destination, like a transfer planned at once.
+
+## [0.2.43] - 2026-12-18
+
+### Added
+
+- The transfer form says whether a saved position exists for the chosen chats and selection, how many messages are
+  already moved, and why "start from the oldest message" is disabled. Paired fields have equal widths.
+
+## [0.2.42] - 2026-12-18
+
+### Changed
+
+- test(resume): pause then restart offers Resume; a newer state file is reported and kept (B-261207-tgferry-resume-after-restart) (1233d6f)
+
+## [0.2.41] - 2026-12-18
+
+### Changed
+
+- Shared UI kit updated to v0.69.3.
+
+## [0.2.40] - 2026-12-17
+
+### Changed
+
+- Make tgferry-core and tgferry-cli publishable on crates.io (2e7b451)
+- chore: tierline 0.3.2 (dd59dc4)
+- Move clippy and the UI check from commit to pre-push (T1) (75a9d7c)
+- Rename bulwark to ommascan (recipe, env vars, suppressions, docs) (9be9bd1)
+
+## [0.2.39] - 2026-12-16
+
+### Added
+
+- A large file shows how far its download and upload are, in the app and in the command line.
+
+### Fixed
+
+- In the command line, Ctrl+C now also stops the reading of a chat's history, `list --counts` and a paged
+  `--dry-run`, not only a running copy.
+
+## [0.2.38] - 2026-12-16
+
+### Fixed
+
+- Closing the app (or a crash) in the middle of a transfer, or after a Pause, now leaves a transfer you can Resume
+  after the restart. The saved files carry a format version and are flushed to disk; an unreadable or newer saved
+  transfer is reported and kept aside instead of being dropped.
+
+## [0.2.37] - 2026-12-16
+
+### Changed
+
+- The shared UI kit is now v0.69.1; copy buttons use the shared one (same look and keys, the "Copied" status is read
+  out by the shared live region).
+
+## [0.2.36] - 2026-12-16
+
+### Changed
+
+- CLI: Ctrl+C now stops a copy gracefully, also in the middle of a Telegram wait: the first press finishes the current
+  item and saves the state (a rerun goes on), the second quits at once.
+
+## [0.2.35] - 2026-12-15
+
+### Changed
+
+- chore(deps): bump the minor-and-patch group across 1 directory with 7 updates (b6d01ae)
+
+## [0.2.34] - 2026-12-14
+
+### Added
+
+- The app says "Waiting for another operation to finish..." when a call is queued behind one that holds the
+  connection to Telegram.
+- A page-by-page transfer says which part of the source chat it is reading.
+
+### Fixed
+
+- Releases carry the Windows archive again (0.2.29 to 0.2.33 were published with the Linux one only).
+- A wait Telegram asks for during the chat search, the chat overview card, "Show list" or the start of "Count all"
+  is now counted down, can be cancelled and is followed by the answer, instead of an error.
+
+## [0.2.33] - 2026-12-14
+
+### Fixed
+
+- When Telegram asks to wait during a preview or "Count all", the app now shows a countdown and goes on by itself
+  instead of failing with an error. Both waits can be cancelled.
+
+## [0.2.32] - 2026-12-13
+
+### Changed
+
+- deps: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650) (7c11095)
+
+## [0.2.31] - 2026-12-13
+
+### Added
+
+- The command line says what it is doing, on stderr: each step of `copy`, each page of a paged copy and its dry run,
+  each chat of `list --counts`, growing counts while reading and moving, and a retry after a temporary failure.
+  Stdout is unchanged. A pipe or a file gets plain lines, at most one count every 5 seconds.
+
+### Changed
+
+- `list --counts` and `copy` without `--page-size` read histories page by page: a failed or flood-limited page is
+  retried alone, and `list` now waits a Telegram wait out instead of stopping with an error.
+
+## [0.2.30] - 2026-12-13
+
+### Added
+
+- The command line counts a Telegram wait down and continues by itself (waits up to 24 h), where it stopped before at
+  a wait over 15 minutes.
+- The app, the command line and the log say how long Telegram asked to wait and how many times in the last hour. At 3
+  waits within an hour, or one over 15 minutes, a warning says the account is at risk. Nothing stops because of it.
+
+## [0.2.29] - 2026-12-13
+
+### Changed
+
+- The transfer screen and report show each reason a message was left out, with its own count.
+### Fixed
+
+- A text search also finds plain text messages, not only media captions.
+
+## [0.2.28] - 2026-12-10
+
+### Added
+
+- A system notification when a waiting transfer continues by itself and when a transfer finishes.
+- The app and the command line space out history reads (1 s) and forwards or sends (3 s), and slow down further
+  after Telegram asks to wait.
+
+## [0.2.27] - 2026-12-10
+
+### Fixed
+
+- A flood wait while a resumed transfer looks the chats up is counted down again instead of stopping with an error.
+
+## [0.2.26] - 2026-12-10
+
+### Changed
+
+- backlog: recheck TypeScript 7 support (2c7f50a)
+- feat(transfer): page number, smaller page after a flood wait, 200k bounded-memory test (e9f508f)
+
+## [0.2.25] - 2026-12-10
+
+### Added
+
+- A running transfer shows done and total for each content type and says when it is still reading.
+- A page-by-page transfer shows which part it is on and about how many there are.
+- After Telegram asks to wait, a page-by-page transfer takes a smaller next part.
+- The source and destination of the last transfer are selected again while they are among your recent chats.
+
+### Changed
+
+- Speed and time left follow the last minute, not the whole run; a page-by-page run shows no time left.
+
+## [0.2.24] - 2026-12-09
+
+### Changed
+
+- chore: repin @evocaslab/ui to v0.66.1 (36447d7)
+- docs: dev-flow rule in AGENTS.md (3ce09b7)
+
+## [0.2.23] - 2026-12-07
+
+### Changed
+
+- feat(delete): the delete check and run show how far they are and can be stopped (b259168)
+
+## [0.2.22] - 2026-12-07
+
+### Fixed
+
+- Checking and deleting the moved messages show how many messages are read and deleted, and have a Stop button.
+
+### Fixed
+
+- Starting a transfer of a long chat shows how many messages have been read, instead of "0 of 0", and Pause and
+  Cancel work while it reads.
+## [0.2.21] - 2026-12-07
+
+### Added
+
+- When Telegram asks to wait, the app shows a countdown with the time it ends and continues by itself then (never
+  earlier). Pause and Cancel work during the wait, a new checkbox turns the automatic continuing off, and a waiting
+  transfer is still there after the app is closed and opened again (it must be open to continue).
+## [0.2.20] - 2026-12-07
+
+### Fixed
+
+- A wait Telegram asked for while the app was still reading the chats no longer stops the transfer as an error.
+- With big text on a narrow window, a chat with a very long title can again be brought fully on screen: the chat list
+  scrolls with the page there instead of in its own box.
+
+## [0.2.19] - 2026-12-07
+
+### Changed
+
+- chore(deps): patched cross-spawn 7.1.2 and minimatch 11.0.10 in the UI lock file (5d465f4)
+
+## [0.2.18] - 2026-12-07
+
+### Fixed
+
+- Step 3 shows the content types again: with nothing ticked the preview failed with "no content type is selected", so
+  the checkboxes never appeared.
+- The guide renders bold, italic and links, and the bullets inside a numbered step no longer restart the numbering.
+- Empty date fields look empty (the Linux window drew today's date in them, though no limit was set).
+- A copy of a big chat waits out Telegram's flood wait while reading a page, instead of ending with an error.
+
+### Changed
+
+- Every content type is ticked by default; your own choice is still remembered.
+- A value in the guide has a small copy icon instead of a "Copy" button that broke the line.
+- The date and limit fields sit side by side.
+- A page-by-page copy of a big chat asks Telegram for one page at a time (by type, date and text) instead of reading the
+  whole chat for every page. A text search on a real account goes by words, so a fragment from the middle of a word may
+  be left out. Not yet checked on a real big chat.
+
+## [0.2.17] - 2026-12-07
+
+### Changed
+
+- docs: opt in to the dev-flow conformance check (ddcf398)
+- wip: test assert message carries no chat field (CodeQL rust/cleartext-logging #2) (24b5d8c)
+- docs: dev flow (kind, tiers, release, changelog rule) and Atlas model docs/architecture/dev-flow (b9b3e36)
+
+## [0.2.16] - 2026-12-06
+
+### Added
+
+- Big chats in the window: the Transfer screen has "Page size", "Search text" and "Start from the oldest message"
+  (the same paged copy and resume cursor as the CLI flags; the message and size limits are off while they are set);
+  the guide (en and ua) and README name them (B-261205-tgferry-big-data-search-and-chunks, slice 2).
+
+## [0.2.15] - 2026-12-06
+
+### Changed
+
+- chore(deps): bump taiki-e/install-action (#4) (a9b671a)
+- chore(deps): bump the minor-and-patch group in /app/ui with 4 updates (#5) (3c7e4a4)
+- chore(deps): bump taiki-e/install-action to 2.90.8 (pin) (bf71d93)
 
 ## [0.2.14] - 2026-12-05
 

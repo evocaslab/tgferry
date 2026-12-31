@@ -22,18 +22,22 @@ kinds: Array<ContentType>,
  */
 copy_without_label: boolean,
 /**
- * Copy a big chat page by page: matches read and moved per page (at least 20), a cursor saved after each page.
- * Absent (with no `search`): the whole plan is made first. The count and size limits do not apply to pages.
+ * Big chats: read the source this many matches at a time (at least 20) and keep a resume cursor. Not with
+ * `max_messages` or `max_bytes`; `search` alone turns it on with the default page.
  */
 page_size?: number,
 /**
- * Move only the messages whose caption contains this text (case ignored); copies by pages like `page_size`.
+ * Only messages whose caption or text contains this (case ignored); turns the paged mode on.
  */
 search?: string,
 /**
- * Ignore the saved cursor of a paged copy and start from the oldest message (what is moved stays skipped).
+ * Paged mode: ignore the saved cursor and read from the oldest message.
  */
 restart?: boolean,
+/**
+ * Sit out Telegram's waits and go on without a click (on when not given).
+ */
+auto_continue?: boolean,
 /**
  * First day to move, `YYYY-MM-DD` (UTC).
  */

@@ -3,25 +3,42 @@
 //! `--demo` runs on an in-memory fake account (no network, no login), which is how the commands are tried out.
 #![expect(clippy::print_stdout, reason = "a command line tool prints its result")]
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use tgferry_core::backoff::{Policy, ThreadSleeper};
+use tgferry_core::backoff::{self, Sleeper};
 use tgferry_core::chunk;
 #[cfg(any(feature = "mtproto", test))]
 use tgferry_core::config::{Credentials, load_credentials, save_credentials};
 use tgferry_core::fake::{DemoLogin, FakeAccount};
 use tgferry_core::login::{Login, LoginStep};
-use tgferry_core::model::{ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind};
+use tgferry_core::model::{
+    ChatId, ChatInfo, ChatKind, ContentFilter, ContentKind, ContentStats, Message,
+};
+use tgferry_core::overview;
+use tgferry_core::pace::{Intervals, Paced};
 use tgferry_core::paths::AppPaths;
 use tgferry_core::plan::{self, Method};
 use tgferry_core::present;
 use tgferry_core::report::{self, ReportFormat};
 use tgferry_core::resume::{FileStore, ResumeStore};
-use tgferry_core::traits::Account;
+use tgferry_core::traits::{Account, CallResult};
 use tgferry_core::transfer::{self, Control, Job, Outcome};
+use tgferry_core::waits::WaitLog;
+
+/// Ctrl+C: the first press asks the run to stop (a file in flight is dropped, a send Telegram already does is
+/// finished; the state is saved, a rerun goes on); the second ends the process at once.
+static STOP: Control = Control::new();
+
+#[path = "countdown.rs"]
+mod countdown;
+use countdown::{Countdown, continuing};
+#[path = "progress.rs"]
+mod progress;
+use progress::Screen;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -386,10 +403,125 @@ fn print_chats(out: &mut dyn Write, chats: &[ChatInfo]) -> std::io::Result<()> {
     writeln!(out, "total messages: {total}")
 }
 
+/// The source chat, once both ends are known and may be moved.
+fn movable(all: &[ChatInfo], from: ChatId, to: ChatId) -> Result<&ChatInfo, CliError> {
+    let find = |id: ChatId| {
+        all.iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| CliError::Message(format!("unknown chat {id}")))
+    };
+    let (source, destination) = (find(from)?, find(to)?);
+    if source.kind == ChatKind::Secret || destination.kind == ChatKind::Secret {
+        return Err(msg("secret chats cannot be moved"));
+    }
+    Ok(source)
+}
+
+/// Run `act` on the account, with Telegram's waits counted down on `screen`.
+fn with_account(
+    demo: bool,
+    paths: &AppPaths,
+    screen: &Screen<'_>,
+    act: impl FnOnce(&mut dyn Account, &mut dyn Sleeper) -> Result<(), CliError>,
+) -> Result<(), CliError> {
+    let mut opened = open_account(demo, paths)?;
+    // The fake account needs no spacing; the real one is paced so a long copy meets fewer flood waits.
+    let mut paced;
+    let account: &mut dyn Account = if demo {
+        &mut *opened
+    } else {
+        paced = Paced::new(&mut *opened, Intervals::default());
+        &mut paced
+    };
+    let mut pause = std::thread::sleep;
+    let mut sleeper = Countdown::new(
+        screen,
+        WaitLog::load(WaitLog::file(paths, demo)),
+        &mut pause,
+    );
+    act(account, &mut sleeper)
+}
+
+/// The whole history of one chat, oldest first, read page by page with a growing count.
+fn read_history(
+    account: &mut dyn Account,
+    chat: ChatId,
+    sleeper: &mut dyn Sleeper,
+    screen: &Screen<'_>,
+) -> Result<Vec<Message>, CliError> {
+    let read = call(overview::read_all(
+        account,
+        chat,
+        &continuing(),
+        sleeper,
+        &mut |read| {
+            if read > 0 {
+                screen.count(format_args!("  {read} messages read"));
+            }
+            true
+        },
+    ))?;
+    read.ok_or_else(|| msg("the reading was stopped"))
+}
+
+/// The dialogs, with a line before and after.
+fn list_chats(
+    account: &mut dyn Account,
+    sleeper: &mut dyn Sleeper,
+    screen: &Screen<'_>,
+) -> Result<Vec<ChatInfo>, CliError> {
+    screen.line(format_args!("listing the chats..."));
+    let chats = waited(sleeper, || {
+        account.chats_watched(&mut |listed| {
+            screen.count(format_args!("  {listed} chats so far"));
+            STOP.flow()
+        })
+    })?;
+    screen.line(format_args!("{} chats listed", chats.len()));
+    Ok(chats)
+}
+
+/// `list`: the chats, with `--counts` their messages per type counted from the history.
+fn list_on(
+    account: &mut dyn Account,
+    json: bool,
+    counts: bool,
+    out: &mut dyn Write,
+    sleeper: &mut dyn Sleeper,
+    screen: &Screen<'_>,
+) -> Result<(), CliError> {
+    let mut chats = list_chats(account, sleeper, screen)?;
+    if counts {
+        let total = chats.iter().filter(|c| c.kind != ChatKind::Secret).count();
+        let readable = chats.iter_mut().filter(|c| c.kind != ChatKind::Secret);
+        for (n, chat) in (1_usize..).zip(readable) {
+            screen.line(format_args!("counting chat {n}/{total}: {}", chat.title));
+            let mut content = ContentStats::default();
+            for m in read_history(account, chat.id, sleeper, screen)? {
+                content.add(m.kind, m.size);
+            }
+            chat.content = content;
+        }
+        screen.line(format_args!("{total} chats counted"));
+    }
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&chats)?)?;
+    } else {
+        print_chats(out, &chats)?;
+    }
+    Ok(())
+}
+
 /// `copy`: plan and move, or the paged copy of a big chat.
-fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result<(), CliError> {
+fn copy_on(
+    account: &mut dyn Account,
+    args: CopyArgs,
+    paths: &AppPaths,
+    out: &mut dyn Write,
+    sleeper: &mut dyn Sleeper,
+    screen: &Screen<'_>,
+) -> Result<(), CliError> {
     let CopyArgs {
-        demo,
         from,
         to,
         kinds,
@@ -405,25 +537,17 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
         list,
         report,
         state_file,
+        demo: _,
     } = args;
     let report = report_target(report)?;
     let limits =
         plan::Limits::from_text(since.as_deref(), until.as_deref(), max_messages, max_bytes)
             .map_err(|e| CliError::Message(e.to_string()))?;
-    let mut account = open_account(demo, paths)?;
-    let all = call(account.chats())?;
+    let all = list_chats(account, sleeper, screen)?;
     if from == to {
         return Err(msg("source and destination are the same chat"));
     }
-    let find = |id: ChatId| {
-        all.iter()
-            .find(|c| c.id == id)
-            .ok_or_else(|| CliError::Message(format!("unknown chat {id}")))
-    };
-    let (source, destination) = (find(from)?, find(to)?);
-    if source.kind == ChatKind::Secret || destination.kind == ChatKind::Secret {
-        return Err(msg("secret chats cannot be moved"));
-    }
+    let source = movable(&all, from, to)?;
     let filter = if kinds.is_empty() {
         ContentFilter::all()
     } else {
@@ -444,16 +568,29 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
             query: &query,
             page_size: page_size.unwrap_or(chunk::DEFAULT_PAGE),
             copy_without_label,
-            policy: Policy::default(),
+            policy: continuing(),
             restart,
         };
-        return paged(out, &job, &mut *account, &mut store, dry_run);
+        return paged(out, &job, account, &mut store, sleeper, screen, dry_run);
     }
-    let messages = call(account.messages_of(from, &filter))?;
+    screen.line(format_args!("reading the source history..."));
+    let mut messages = read_history(account, from, sleeper, screen)?;
+    let read = messages.len();
+    messages.retain(|m| filter.allows(m.kind));
+    screen.line(format_args!(
+        "source read: {read} messages, {} of the chosen types",
+        messages.len()
+    ));
     let known = store.load().map_err(transfer::RunError::from)?.copied;
     // The newest part of the destination: a file already there (an interrupted earlier run, or put by hand)
     // is not sent again.
-    let present = call(present::read(&mut *account, to))?;
+    screen.line(format_args!("reading the destination's newest messages..."));
+    let present = waited(sleeper, || {
+        present::read_watched(account, to, &mut |read| {
+            screen.count(format_args!("  {read} destination messages read"));
+            STOP.flow()
+        })
+    })?;
     let plan = plan::build_skipping(
         source,
         &messages,
@@ -473,7 +610,24 @@ fn copy_command(args: CopyArgs, paths: &AppPaths, out: &mut dyn Write) -> Result
         }
         return Ok(());
     }
-    execute(out, &plan, to, &mut *account, &mut store, report.as_ref())
+    execute(
+        out,
+        &plan,
+        to,
+        account,
+        &mut store,
+        sleeper,
+        screen,
+        report.as_ref(),
+    )
+}
+
+/// One reading call, with Telegram's waits counted down and repeated.
+fn waited<T>(
+    sleeper: &mut dyn Sleeper,
+    call_again: impl FnMut() -> CallResult<T>,
+) -> Result<T, CliError> {
+    call(backoff::retry(&continuing(), sleeper, call_again))
 }
 
 fn run(
@@ -481,8 +635,9 @@ fn run(
     paths: &AppPaths,
     prompt: &mut dyn Prompt,
     out: &mut dyn Write,
+    screen: &Screen<'_>,
 ) -> Result<(), CliError> {
-    match cli.command {
+    let result = match cli.command {
         Command::Paths { json } => {
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(paths)?)?;
@@ -497,24 +652,17 @@ fn run(
         Command::Login { demo } => login_command(demo, paths, prompt, out),
         Command::Logout { demo } => logout_command(demo, paths, out),
         Command::List { demo, json, counts } => {
-            let mut account = open_account(demo, paths)?;
-            let mut chats = call(account.chats())?;
-            if counts {
-                for chat in &mut chats {
-                    if chat.kind != ChatKind::Secret {
-                        chat.content = call(account.chat_content(chat.id))?;
-                    }
-                }
-            }
-            if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&chats)?)?;
-            } else {
-                print_chats(out, &chats)?;
-            }
-            Ok(())
+            with_account(demo, paths, screen, |account, sleeper| {
+                list_on(account, json, counts, out, sleeper, screen)
+            })
         }
-        Command::Copy(args) => copy_command(*args, paths, out),
-    }
+        Command::Copy(args) => with_account(args.demo, paths, screen, |account, sleeper| {
+            copy_on(account, *args, paths, out, sleeper, screen)
+        }),
+    };
+    // The error or the next prompt must not land on an open count line.
+    screen.close();
+    result
 }
 
 /// The paged copy of a big chat (`--page-size`, `--search`): a count by pages with `--dry-run`, else the run.
@@ -523,14 +671,44 @@ fn paged(
     job: &chunk::ChunkJob<'_>,
     account: &mut dyn Account,
     store: &mut FileStore,
+    sleeper: &mut dyn Sleeper,
+    screen: &Screen<'_>,
     dry_run: bool,
 ) -> Result<(), CliError> {
     let chunk_error = |e: chunk::ChunkError| match e {
         chunk::ChunkError::Run(e) => CliError::Run(e),
         other => CliError::Message(other.to_string()),
     };
+    let mut matched = 0_usize;
+    let mut watch = |event: chunk::Event<'_>| match event {
+        chunk::Event::Destination => {
+            screen.line(format_args!("reading the destination's newest messages..."));
+        }
+        chunk::Event::DestinationRead { messages } => {
+            screen.count(format_args!("  {messages} destination messages read"));
+        }
+        chunk::Event::Reading { page } => screen.line(format_args!("reading page {page}...")),
+        chunk::Event::Read { page, messages } => {
+            matched += messages;
+            screen.line(format_args!(
+                "page {page}: {messages} messages match ({matched} so far)"
+            ));
+        }
+        chunk::Event::LeftOut(_) => {}
+        chunk::Event::Progress(p) => {
+            screen.count(format_args!(
+                "page {}: {}/{} units done so far, {} failed{}",
+                p.chunk,
+                p.done,
+                p.total,
+                p.failed,
+                file_note(p)
+            ));
+        }
+    };
     if dry_run {
-        let found = chunk::survey(job, account, store).map_err(chunk_error)?;
+        let found = chunk::survey_watched(job, account, store, sleeper, &STOP, &mut watch)
+            .map_err(chunk_error)?;
         writeln!(
             out,
             "plan: {} messages ({} albums) ({} bytes) in {} pages of up to {}; skipped: {} duplicates, {} expired, {} at the destination",
@@ -545,15 +723,9 @@ fn paged(
         )?;
         return Ok(());
     }
-    let (outcome, progress, stats) = chunk::run(
-        job,
-        account,
-        store,
-        &mut ThreadSleeper,
-        &Control::new(),
-        &mut |_| {},
-    )
-    .map_err(chunk_error)?;
+    let (outcome, progress, stats) =
+        chunk::run_watched(job, account, store, sleeper, &STOP, &mut watch).map_err(chunk_error)?;
+    screen.close();
     let label = match outcome {
         Outcome::Finished => "finished".to_owned(),
         Outcome::Interrupted => "stopped".to_owned(),
@@ -572,6 +744,18 @@ fn paged(
         stats.max_resident
     )?;
     Ok(())
+}
+
+/// The file in flight, for the end of a count line; empty between files.
+fn file_note(p: &transfer::Progress) -> String {
+    p.file.map_or_else(String::new, |f| {
+        let verb = if f.upload { "sending" } else { "fetching" };
+        let percent = f.done.saturating_mul(100).checked_div(f.total);
+        percent.map_or_else(
+            || format!(", {verb} a file: {} bytes", f.done),
+            |percent| format!(", {verb} a file: {percent} % of {} bytes", f.total),
+        )
+    })
 }
 
 /// The plan line: what moves, by which method, and what was left out.
@@ -612,29 +796,46 @@ fn unix_now() -> i64 {
 }
 
 /// Run a plan and print the outcome line.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the two outputs, the run and its two stores; a struct would only rename them"
+)]
 fn execute(
     out: &mut dyn Write,
     plan: &plan::CopyPlan,
     to: ChatId,
     account: &mut dyn Account,
     store: &mut FileStore,
+    sleeper: &mut dyn Sleeper,
+    screen: &Screen<'_>,
     report: Option<&(PathBuf, ReportFormat)>,
 ) -> Result<(), CliError> {
     let started = unix_now();
     let job = Job {
         plan,
         to,
-        policy: Policy::default(),
+        policy: continuing(),
         save_every: 25,
     };
-    let (outcome, progress) = transfer::run(
-        &job,
-        account,
-        store,
-        &mut ThreadSleeper,
-        &Control::new(),
-        &mut |_| {},
-    )?;
+    screen.line(format_args!("moving {} units...", plan.entries.len()));
+    let count = |p: &transfer::Progress| {
+        format!(
+            "  {}/{} units done, {} failed{}",
+            p.done,
+            p.total,
+            p.failed,
+            file_note(p)
+        )
+    };
+    let mut current = false;
+    let (outcome, progress) = transfer::run(&job, account, store, sleeper, &STOP, &mut |p| {
+        current = screen.count(format_args!("{}", count(p)));
+    })?;
+    // The last count was held back: say where the run ended.
+    if !current {
+        screen.line(format_args!("{}", count(&progress)));
+    }
+    screen.close();
     let label = match outcome {
         Outcome::Finished => "finished".to_owned(),
         Outcome::Interrupted => "stopped".to_owned(),
@@ -668,7 +869,23 @@ fn main() -> ExitCode {
         .ensure()
         .ok()
         .and_then(|()| tgferry_core::logging::init_logging(&paths.logs));
-    match run(cli, &paths, &mut Terminal, &mut std::io::stdout()) {
+    if let Err(e) = ctrlc::set_handler(|| {
+        if STOP.stop_requested() {
+            std::process::exit(130);
+        }
+        STOP.request_stop();
+        if let Err(e) = std::io::stderr().write_all(
+            b"\nstopping; a file in flight is dropped and sent on the next run (Ctrl+C again quits at once)...\n",
+        ) {
+            tracing::debug!("could not say that the run is stopping: {e}");
+        }
+    }) {
+        tracing::warn!("Ctrl+C is not handled gracefully: {e}");
+    }
+    let mut errors = std::io::stderr();
+    let live = errors.is_terminal();
+    let screen = Screen::new(&mut errors, live, &Instant::now);
+    match run(cli, &paths, &mut Terminal, &mut std::io::stdout(), &screen) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             println!("error: {e} (log folder: {})", paths.logs.display());

@@ -13,4 +13,8 @@ query: string,
  * Search every dialog of the account, not only the recent ones: lists them all first (slower, kept for a while;
  * later queries use the list too). Finds an old chat the server search cannot, such as a deleted account.
  */
-all?: boolean, };
+all?: boolean,
+/**
+ * The chats starred in the app: the recent list (an empty query) also holds those it does not show.
+ */
+starred?: Array<number>, };

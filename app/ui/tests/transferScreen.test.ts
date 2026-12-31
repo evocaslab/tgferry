@@ -7,7 +7,9 @@ import type {
   CountStatus,
   PlanList,
   PreviewInfo,
+  PreviewWait,
   ReportSaved,
+  SavedPosition,
   TransferStatus,
 } from "../src/api/generated";
 
@@ -20,7 +22,13 @@ const reportSave = vi.fn<(...args: unknown[]) => Promise<ReportSaved>>();
 const countStart = vi.fn<(...args: unknown[]) => Promise<CountStatus>>();
 const countStatus = vi.fn<() => Promise<CountStatus>>();
 const countCancel = vi.fn<() => Promise<CountStatus>>();
-const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false };
+const read = (resume_at_ms: number | null = null): PreviewWait => ({ resume_at_ms, listed: null, destination: null });
+const previewWait = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve(read()));
+const previewCancel = vi.fn<() => Promise<PreviewWait>>(() => Promise.resolve(read()));
+const savedPosition = vi.fn<(...args: unknown[]) => Promise<SavedPosition>>(() =>
+  Promise.resolve({ kind: "none", after: null, moved: 0, saved_at_ms: null }),
+);
+const recent: ChatSearchResult = { chats: [], found_by: "recent", min_query: 2, every_dialog: false, starred_missing: false };
 vi.mock("../src/api/queries", () => ({
   chatSearch: () => Promise.resolve(recent),
   // The overview card has its own tests (chatOverview.test.ts); here it only must not break the screen.
@@ -30,9 +38,14 @@ vi.mock("../src/api/queries", () => ({
   countCancel: () => countCancel(),
   deletePreview: vi.fn(),
   deleteRun: vi.fn(),
+  deleteStatus: vi.fn(),
+  deleteCancel: vi.fn(),
   preview: (...args: unknown[]) => preview(...args),
   planList: (...args: unknown[]) => planList(...args),
+  previewWait: () => previewWait(),
+  previewCancel: () => previewCancel(),
   reportSave: (...args: unknown[]) => reportSave(...args),
+  savedPosition: (...args: unknown[]) => savedPosition(...args),
   // A new object per call, as the real transport makes: the same error twice must not look like a new one.
   toApiError: (e: unknown) => ({ ...(e as ApiError) }),
   transferPause: () => transferPause(),
@@ -56,7 +69,9 @@ const running: TransferStatus = {
   forwarded: 1,
   reuploaded: 0,
   failed: 0,
-  skipped: 0,
+  skipped_repeated: 0,
+  skipped_expired: 0,
+  skipped_present: 0,
   already_done: 0,
   bytes_done: 0,
   bytes_total: 0,
@@ -64,7 +79,17 @@ const running: TransferStatus = {
   speed_bps: 0,
   eta_seconds: null,
   wait_seconds: null,
+  resume_at_ms: null,
+  reading: null,
+  reading_page: null,
+  reading_destination: null,
+  file: null,
   message: null,
+  kinds: [],
+  chunk: null,
+  chunks: null,
+  waits_last_hour: 0,
+  at_risk: false,
 };
 const busy: ApiError = { code: "busy", message: "another call is in progress" };
 const source: ChatRow = {
@@ -78,6 +103,7 @@ const source: ChatRow = {
   counted: false,
   member: true,
   deleted: false,
+  pinned: false,
 };
 
 const counts: PreviewInfo = {
@@ -106,6 +132,22 @@ function typingField(): HTMLInputElement {
   field.focus();
   return field;
 }
+
+describe("TransferScreen waits", () => {
+  it("shows the count of waits, and a warning once the account is at risk", async () => {
+    transferStatus.mockResolvedValue({ ...running, state: "waiting", waits_last_hour: 1 });
+    const calm = mount(TransferScreen);
+    await flushPromises();
+    expect(calm.text()).toContain("transfer.waits_last_hour");
+    expect(calm.text()).not.toContain("transfer.at_risk");
+    calm.unmount();
+    transferStatus.mockResolvedValue({ ...running, state: "waiting", waits_last_hour: 3, at_risk: true });
+    const risky = mount(TransferScreen);
+    await flushPromises();
+    expect(risky.get("[role=alert]").text()).toContain("transfer.at_risk");
+    risky.unmount();
+  });
+});
 
 describe("TransferScreen errors", () => {
   beforeEach(() => {
@@ -215,7 +257,8 @@ describe("TransferScreen errors", () => {
     expect(w.find('[role="alert"]').exists()).toBe(false);
     // Then a background preview fails (the label option changed): shown, focus stays on the option.
     preview.mockRejectedValue(busy);
-    const label = w.findAll('input[type="checkbox"]').at(-1);
+    // The last checkbox is "continue by itself"; the one before it is the label option.
+    const label = w.findAll('input[type="checkbox"]').at(-2);
     (label?.element as HTMLInputElement | undefined)?.focus();
     await label?.setValue(true);
     await flushPromises();
@@ -254,12 +297,13 @@ describe("TransferScreen errors", () => {
     expect(w.text()).toContain("transfer.range.nothing");
     await w.find("form").trigger("submit");
     await flushPromises();
-    expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, {
-      since: "2024-01-01",
-      until: "2024-01-31",
-      maxMessages: "",
-      maxMegabytes: "",
-    });
+    expect(transferStart).toHaveBeenCalledWith(
+      1,
+      3,
+      expect.any(Array),
+      false,
+      { since: "2024-01-01", until: "2024-01-31", maxMessages: "", maxMegabytes: "" },
+      { pageSize: "", search: "", restart: false }, true);
     w.unmount();
   });
 
@@ -277,6 +321,122 @@ describe("TransferScreen errors", () => {
     return w;
   }
 
+  it("says whether a position is saved and why starting over is disabled", async () => {
+    savedPosition.mockResolvedValue({ kind: "this_choice", after: 42, moved: 12, saved_at_ms: 1 });
+    const w = await mountPicked();
+    expect(w.get("p.position").text()).toBe("transfer.position.here");
+    expect(w.text()).toContain("transfer.position.moved");
+    expect(w.get("#restart-why").text()).toBe("transfer.restart.why");
+    savedPosition.mockResolvedValue({ kind: "other_choice", after: null, moved: 0, saved_at_ms: 1 });
+    await w.find("#search-text").setValue("cat");
+    await flushPromises();
+    expect(savedPosition).toHaveBeenLastCalledWith(1, 3, expect.any(Array), expect.any(Object), "cat");
+    expect(w.get("p.position").text()).toBe("transfer.position.other");
+    expect(w.text()).not.toContain("transfer.position.moved");
+    expect(w.find("#restart-why").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("counts down a wait during a preview and offers to stop waiting", async () => {
+    const w = await mountPicked();
+    preview.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue(read(Date.now() + 60_000));
+    await w.find("#since").setValue("2024-01-01");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    const stop = w.findAll("button").find((b) => b.text() === "transfer.preview_wait_cancel");
+    await stop?.trigger("click");
+    expect(previewCancel).toHaveBeenCalled();
+    previewWait.mockResolvedValue(read());
+    w.unmount();
+  });
+
+  it("counts down a wait while the list is read", async () => {
+    const w = await mountPicked();
+    planList.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue(read(Date.now() + 60_000));
+    await w.findAll("button").find((b) => b.text().includes("transfer.list.show"))?.trigger("click");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    previewWait.mockResolvedValue(read());
+    w.unmount();
+  });
+
+  it("counts down a wait on the lookup that starts a count", async () => {
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#since").setValue("2024-01-01");
+    await flushPromises();
+    countStart.mockReturnValue(new Promise(() => undefined));
+    previewWait.mockResolvedValue(read(Date.now() + 60_000));
+    await w.findAll("button").find((b) => b.text() === "transfer.count_all")?.trigger("click");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    previewWait.mockResolvedValue(read());
+    w.unmount();
+  });
+
+  it("counts down a wait during a count, with the count's cancel button", async () => {
+    const w = await mountPicked();
+    preview.mockResolvedValue({ ...counts, complete: false });
+    await w.find("#since").setValue("2024-01-01");
+    await flushPromises();
+    const waits: CountStatus = {
+      chat: source.id,
+      state: "running",
+      read: 100,
+      expected: null,
+      message: null,
+      resume_at_ms: Date.now() + 60_000,
+    };
+    countStart.mockResolvedValue(waits);
+    countStatus.mockResolvedValue(waits);
+    await w.findAll("button").find((b) => b.text() === "transfer.count_all")?.trigger("click");
+    await flushPromises();
+    expect(w.get("[role=timer]").text()).toContain("transfer.countdown");
+    expect(w.get("[role=timer] button").text()).toBe("transfer.count_cancel");
+    w.unmount();
+  });
+
+  it("shows how far the file in flight is", async () => {
+    transferStatus.mockResolvedValue({ ...running, file: { uploading: true, done: 1024, total: 4096 } });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.file_sending");
+    w.unmount();
+  });
+
+  it("says which page a paged run is reading, only while it runs", async () => {
+    transferStatus.mockResolvedValue({ ...running, reading_page: 2 });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.reading_page");
+    transferStatus.mockResolvedValue({ ...running, state: "paused", reading_page: 2 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.text()).not.toContain("transfer.reading_page");
+    w.unmount();
+  });
+
+  it("shows how far the destination is read while a run reads it", async () => {
+    transferStatus.mockResolvedValue({ ...running, reading_destination: 300 });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.reading_destination");
+    w.unmount();
+  });
+
+  it("shows how many messages are read instead of 0 of 0, and Pause is on", async () => {
+    transferStatus.mockResolvedValue({ ...running, total: 0, done: 0, reading: 1200 });
+    const w = mount(TransferScreen, { attachTo: document.body });
+    await flushPromises();
+    expect(w.text()).toContain("transfer.reading");
+    expect(w.text()).not.toContain("transfer.progress");
+    expect(w.find("progress").attributes("value")).toBeUndefined();
+    const pause = w.findAll("button").find((b) => b.text() === "transfer.pause");
+    expect(pause?.attributes("disabled")).toBeUndefined();
+    w.unmount();
+  });
+
   it("the max messages and max size fields are labelled and reach the preview, the list and Start", async () => {
     const w = await mountPicked();
     expect(w.find('label[for="max-messages"]').text()).toBe("transfer.max_messages");
@@ -293,7 +453,32 @@ describe("TransferScreen errors", () => {
     expect(preview).toHaveBeenLastCalledWith(1, expect.any(Array), false, limits, 3);
     await w.find("form").trigger("submit");
     await flushPromises();
-    expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, limits);
+    expect(transferStart).toHaveBeenCalledWith(1, 3, expect.any(Array), false, limits, {
+      pageSize: "",
+      search: "",
+      restart: false,
+    }, true);
+    w.unmount();
+  });
+
+  it("the big-chat fields are labelled, reach Start and switch the two caps off", async () => {
+    const w = await mountPicked();
+    expect(w.find('label[for="page-size"]').text()).toBe("transfer.page_size");
+    expect(w.find('label[for="search-text"]').text()).toBe("transfer.search");
+    expect(w.find("#max-messages").attributes("disabled")).toBeUndefined();
+    await w.find("#page-size").setValue("200");
+    await w.find("#page-size").trigger("change");
+    await w.find("#search-text").setValue("sale");
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(w.find("#max-messages").attributes("disabled")).toBeDefined();
+    expect(transferStart).toHaveBeenCalledWith(
+      1,
+      3,
+      expect.any(Array),
+      false,
+      expect.objectContaining({ since: "", until: "" }),
+      { pageSize: "200", search: "sale", restart: false }, true);
     w.unmount();
   });
 
@@ -348,6 +533,7 @@ describe("TransferScreen errors", () => {
       read,
       expected: 1000,
       message: null,
+      resume_at_ms: null,
     });
     countStart.mockResolvedValue(status("running", 100));
     countStatus.mockResolvedValue(status("running", 400));
@@ -383,7 +569,14 @@ describe("TransferScreen errors", () => {
     await w.find("#max-messages").setValue("9");
     await w.find("#max-messages").trigger("change");
     await flushPromises();
-    const running = { chat: 1, state: "running", read: 100, expected: null, message: null } as const;
+    const running = {
+      chat: 1,
+      state: "running",
+      read: 100,
+      expected: null,
+      message: null,
+      resume_at_ms: null,
+    } as const;
     countStart.mockResolvedValue(running);
     countStatus.mockResolvedValue(running);
     await w
@@ -509,7 +702,7 @@ describe("TransferScreen errors", () => {
       w.find('[role="group"] input[type="checkbox"]').element as HTMLInputElement | undefined;
     const box = photo();
     box?.focus();
-    await w.find('[role="group"] input[type="checkbox"]').setValue(true);
+    await w.find('[role="group"] input[type="checkbox"]').setValue(false);
     await flushPromises();
     // The refresh is out: the same checkbox stays mounted and focused, the group says it is busy.
     expect(photo()).toBe(box);
@@ -522,7 +715,7 @@ describe("TransferScreen errors", () => {
     w.unmount();
   });
 
-  it("starts with no type ticked; Select all and Clear all change the set and Start follows", async () => {
+  it("starts with every type ticked; Clear all and Select all change the set and Start follows", async () => {
     localStorage.clear();
     transferStatus.mockResolvedValue({ ...running, state: "idle" });
     preview.mockResolvedValue(counts);
@@ -537,7 +730,12 @@ describe("TransferScreen errors", () => {
     const start = (): HTMLButtonElement => w.find('button[type="submit"]').element as HTMLButtonElement;
     const button = (key: string): ReturnType<typeof w.find> =>
       w.findAll("button").find((b) => b.text() === key) ?? w.find("#none");
-    expect(boxes().some((b) => b.checked)).toBe(false);
+    expect(boxes().slice(0, 2).every((b) => b.checked)).toBe(true);
+    expect(start().disabled).toBe(false);
+    expect(w.find("#since").classes()).toContain("empty");
+    expect((w.find("#since").element as HTMLInputElement).value).toBe("");
+    await button("transfer.kinds_none").trigger("click");
+    await flushPromises();
     expect(start().disabled).toBe(true);
     expect(w.text()).toContain("transfer.kinds_pick");
     await button("transfer.kinds_all").trigger("click");
@@ -585,7 +783,7 @@ describe("TransferScreen errors", () => {
     expect(w.text()).toContain("transfer.selected");
     const box = group().find('input[type="checkbox"]');
     (box.element as HTMLInputElement).focus();
-    await box.setValue(true);
+    await box.setValue(false);
     await flushPromises();
     // The refresh failed: the error shows, the counts and "N selected" of before are gone, the checkbox stays.
     expect(w.find('[role="alert"]').text()).toContain("error.busy");
@@ -594,7 +792,7 @@ describe("TransferScreen errors", () => {
     expect(w.text()).not.toContain("transfer.selected");
     expect(document.activeElement).toBe(box.element);
     // The next answer brings them back.
-    await box.setValue(false);
+    await box.setValue(true);
     await flushPromises();
     expect(group().text()).toContain("content.photo: 2");
     expect(w.text()).toContain("transfer.selected");
@@ -629,5 +827,47 @@ describe("TransferScreen errors", () => {
     await flushPromises();
     expect(w.find('[role="alert"]').text()).toContain("error.internal");
     w.unmount();
+  });
+});
+
+describe("TransferScreen progress and remembered chats", () => {
+  afterEach(() => localStorage.clear());
+
+  it("shows each type's done and total", async () => {
+    transferStatus.mockResolvedValue({
+      ...running,
+      kinds: [{ kind: "photo", done: 3, total: 10 }],
+    });
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.findAll("li").map((li) => li.text())).toContain("transfer.kind_progress");
+    wrapper.unmount();
+  });
+
+  it("names the part of a page-by-page run", async () => {
+    transferStatus.mockResolvedValue({ ...running, chunk: 12, chunks: 75 });
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.text()).toContain("transfer.chunk_of");
+    wrapper.unmount();
+  });
+
+  it("says it is reading while the source is read", async () => {
+    transferStatus.mockResolvedValue({ ...running, reading: 100 });
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.text()).toContain("transfer.phase.reading");
+    wrapper.unmount();
+  });
+
+  it("selects the last source again when the recent list holds it", async () => {
+    transferStatus.mockResolvedValue({ ...running, state: "idle" });
+    localStorage.setItem("tgferry.last_from", "1");
+    recent.chats = [source];
+    const wrapper = mount(TransferScreen);
+    await flushPromises();
+    expect(wrapper.findAllComponents(ChatPicker)[0]?.props("modelValue")).toEqual(source);
+    recent.chats = [];
+    wrapper.unmount();
   });
 });
