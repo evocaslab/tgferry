@@ -32,8 +32,8 @@ fn a_fatal_error_while_the_destination_is_read_fails_the_run_and_sends_nothing()
         matches!(&error, ChunkError::Call(TransferError::Fatal(m)) if m == "CHAT_ADMIN_REQUIRED"),
         "{error:?}"
     );
-    assert!(a.sent.is_empty());
-    assert!(a.script.is_empty());
+    assert_eq!(a.sent, []);
+    assert_eq!(a.script.len(), 0);
 }
 
 fn account(photos: usize) -> FakeAccount {

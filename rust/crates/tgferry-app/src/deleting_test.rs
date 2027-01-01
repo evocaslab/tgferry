@@ -143,7 +143,9 @@ fn a_deletion_telegram_refuses_is_reported_with_what_failed() {
     app.wait_idle();
     let count = app.delete_preview().expect("check").count;
     let result = app
-        .delete_run(&DeleteRequest { count })
+        .delete_run(&DeleteRequest {
+            confirm_count: count,
+        })
         .expect("a result, not an error");
     assert_eq!((result.deleted, result.failed), (0, count));
     assert!(
