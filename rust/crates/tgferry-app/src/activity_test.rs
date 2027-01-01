@@ -267,3 +267,21 @@ fn a_result_fills_the_ok_line_with_counts_only() {
     assert_eq!(err.kind, ActivityKind::Login);
     assert_eq!(err.code, Some(ErrorCode::Telegram));
 }
+
+#[test]
+fn a_failed_logout_says_local_only_except_when_busy_or_files() {
+    let logout = for_command("logout").expect("logout");
+    for code in [ErrorCode::Telegram, ErrorCode::FloodWait] {
+        let note = logout.end_note(&Err(ApiError::new(code, "offline")));
+        assert_eq!(note.phase, ActivityPhase::Error);
+        assert_eq!(note.kind, ActivityKind::Login);
+        assert_eq!(note.text, "activity.logout.local_only");
+        assert_eq!(note.code, Some(code));
+        assert_eq!(note.detail.as_deref(), Some("offline"));
+    }
+    for code in [ErrorCode::Busy, ErrorCode::Files] {
+        let note = logout.end_note(&Err(ApiError::new(code, "stopped")));
+        assert_eq!(note.text, "activity.failed");
+        assert_eq!(note.code, Some(code));
+    }
+}

@@ -31,6 +31,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "activity.login.password_needed",
     "activity.logout",
     "activity.logout.ok",
+    "activity.logout.local_only",
     "activity.session.saved",
     "activity.session.not_kept",
     "activity.session.removed",
@@ -196,8 +197,26 @@ impl CommandNotes {
                     ..Note::new(self.kind, ActivityPhase::Ok, text)
                 }
             }
+            Err(e) if self.start == "activity.logout" => logout_error(e),
             Err(e) => Note::failed(self.kind, e),
         }
+    }
+}
+
+/// Logout removes the local session even when Telegram cannot be reached; only a busy transfer or a file error leaves
+/// it intact.
+fn logout_error(e: &ApiError) -> Note {
+    if matches!(e.code, ErrorCode::Telegram | ErrorCode::FloodWait) {
+        let mut note = Note::new(
+            ActivityKind::Login,
+            ActivityPhase::Error,
+            "activity.logout.local_only",
+        );
+        note.detail = Some(e.message.clone());
+        note.code = Some(e.code);
+        note
+    } else {
+        Note::failed(ActivityKind::Login, e)
     }
 }
 

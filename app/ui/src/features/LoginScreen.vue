@@ -51,9 +51,12 @@ watch(state, clearSecrets);
 
 // The error box takes focus only for an action the user ran (save, send, sign out), not for the load on open.
 const errorByUser = ref(false);
+const localOnlyLogout = ref(false);
+const errorMessage = computed(() => (localOnlyLogout.value ? t("login.logout.local_only") : undefined));
 
 async function run(action: () => Promise<unknown>, byUser = true): Promise<void> {
   error.value = null;
+  localOnlyLogout.value = false;
   try {
     await action();
   } catch (e) {
@@ -113,11 +116,19 @@ const sendPassword = (): Promise<void> =>
     password.value = "";
     await loginPassword(typed);
   });
-const signOut = (): Promise<void> =>
-  run(async () => {
+const signOut = async (): Promise<void> => {
+  await run(async () => {
     clearSecrets();
     await logout();
   });
+  if (
+    error.value !== null &&
+    status.value?.state === "logged_out" &&
+    (error.value.code === "telegram" || error.value.code === "flood_wait")
+  ) {
+    localOnlyLogout.value = true;
+  }
+};
 
 onMounted(refresh);
 </script>
@@ -127,7 +138,7 @@ onMounted(refresh);
     <UiPageHeader :title="header.title" :subtitle="header.subtitle" />
     <p><button type="button" @click="openGuide('why-two')">{{ t("login.why") }}</button></p>
     <p v-if="loading" class="muted">{{ t("common.loading") }}</p>
-    <ErrorBox v-if="error" :error="error" :focus="errorByUser" />
+    <ErrorBox v-if="error" :error="error" :focus="errorByUser" :message="errorMessage" />
 
     <form class="card" @submit.prevent="save">
       <h2>{{ t("login.api.title") }}</h2>

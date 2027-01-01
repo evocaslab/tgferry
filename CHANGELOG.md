@@ -7,6 +7,9 @@ versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- Logging out in the app while offline or when Telegram returns an error now still clears the local login and deletes
+  the session file (and its side files), while telling you that Telegram could not be reached so the session can be
+  ended from another device.
 - A message that failed on one run and moves on a later resumed run is no longer left listed as failed: the report lists
   it only as moved, and deletion can offer it. A message that fails on more than one run is listed once.
 - With a date range set, a duplicate sent outside the range no longer hides a matching message or album inside the range

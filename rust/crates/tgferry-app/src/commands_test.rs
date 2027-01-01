@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
+use tgferry_core::login::{Login, LoginStep};
 use tgferry_core::paths::AppPaths;
+use tgferry_core::traits::{Account, CallResult, TransferError};
 
 use super::*;
 
@@ -1317,4 +1319,144 @@ fn the_form_can_tell_where_a_page_by_page_run_stands() {
         ),
         (json!("other_choice"), Value::Null, json!(12))
     );
+}
+
+struct FailingLogin {
+    inner: tgferry_core::fake::DemoLogin,
+    error: Option<TransferError>,
+}
+
+impl Login for FailingLogin {
+    fn request_code(&mut self, phone: &str) -> CallResult<LoginStep> {
+        self.inner.request_code(phone)
+    }
+
+    fn submit_code(&mut self, code: &str) -> CallResult<LoginStep> {
+        self.inner.submit_code(code)
+    }
+
+    fn submit_password(&mut self, password: &str) -> CallResult<LoginStep> {
+        self.inner.submit_password(password)
+    }
+
+    fn step(&self) -> LoginStep {
+        self.inner.step()
+    }
+
+    fn sign_out(&mut self) -> CallResult<()> {
+        match self.error.take() {
+            Some(e) => Err(e),
+            None => self.inner.sign_out(),
+        }
+    }
+}
+
+struct FailingSignOut {
+    login: FailingLogin,
+    account: tgferry_core::fake::FakeAccount,
+}
+
+impl crate::session::Session for FailingSignOut {
+    fn login(&mut self) -> &mut dyn Login {
+        &mut self.login
+    }
+
+    fn account(&mut self) -> &mut dyn Account {
+        &mut self.account
+    }
+}
+
+fn failing_logout_app(paths: &AppPaths, error: TransferError) -> App {
+    let factory: crate::session::Factory = Box::new(move |_| {
+        Ok(Box::new(FailingSignOut {
+            login: FailingLogin {
+                inner: tgferry_core::fake::DemoLogin::default(),
+                error: Some(error.clone()),
+            },
+            account: tgferry_core::fake::FakeAccount::demo(),
+        }))
+    });
+    App::with_factory(paths.clone(), factory, false, Duration::ZERO)
+}
+
+#[test]
+fn logout_clears_local_state_and_session_file_even_when_sign_out_fails() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let app = failing_logout_app(&paths, TransferError::Transient("offline".to_owned()));
+    log_in(&app);
+    let session = paths.session_file();
+    tgferry_core::session_store::prepare(&session).expect("session");
+    let side = tgferry_core::session_store::files(&session)[1].clone();
+    std::fs::write(&side, b"x").expect("side file");
+
+    let err = dispatch(&app, "logout", Value::Null).expect_err("server error is reported");
+    assert_eq!(err.code, ErrorCode::Telegram);
+    assert!(err.message.contains("Telegram was not told"), "{err}");
+    assert!(err.message.contains("Settings, Devices"), "{err}");
+    assert!(err.message.contains("offline"), "{err}");
+    assert!(!session.exists() && !side.exists());
+    assert_eq!(call(&app, "account", Value::Null)["state"], "logged_out");
+
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert_eq!(page["login"], "logged_out");
+    assert_eq!(page["connection"], "not_connected");
+    assert!(has(&page, "activity.session.removed", "ok"));
+    assert!(has(&page, "activity.logout.local_only", "error"));
+    assert_eq!(
+        code_of(&app, "chat_search", json!({"query": ""})),
+        ErrorCode::NotLoggedIn
+    );
+}
+
+#[test]
+fn logout_counts_a_flood_wait_and_still_clears_the_local_session() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let app = failing_logout_app(&paths, TransferError::FloodWait { seconds: 45 });
+    log_in(&app);
+    let session = paths.session_file();
+    tgferry_core::session_store::prepare(&session).expect("session");
+
+    let err = dispatch(&app, "logout", Value::Null).expect_err("flood wait is reported");
+    assert_eq!(err.code, ErrorCode::FloodWait);
+    assert_eq!(err.wait_seconds, Some(45));
+    assert!(!session.exists());
+    assert_eq!(call(&app, "account", Value::Null)["state"], "logged_out");
+    assert_eq!(
+        call(&app, "transfer_status", Value::Null)["waits_last_hour"],
+        1
+    );
+
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.wait.count", "retry"));
+    assert!(has(&page, "activity.logout.local_only", "error"));
+}
+
+#[test]
+fn logout_is_refused_while_a_transfer_is_running() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let app = App::with_factory(
+        paths.clone(),
+        crate::session::demo_factory(),
+        false,
+        Duration::from_millis(50),
+    );
+    log_in(&app);
+    let session = paths.session_file();
+    tgferry_core::session_store::prepare(&session).expect("session");
+
+    start(&app, 1, 5, &ALL);
+    let err = dispatch(&app, "logout", Value::Null).expect_err("busy");
+    assert_eq!(err.code, ErrorCode::Busy);
+    assert!(session.exists(), "the session file stays while busy");
+    assert_eq!(call(&app, "account", Value::Null)["state"], "logged_in");
+
+    let page = call(&app, "activity", json!({"since": 0}));
+    assert!(has(&page, "activity.failed", "error"));
+    assert!(!has(&page, "activity.logout.local_only", "error"));
+
+    call(&app, "transfer_cancel", Value::Null);
+    app.wait_idle();
 }
