@@ -138,7 +138,8 @@ struct CopyArgs {
     #[arg(long)]
     dry_run: bool,
     /// With `--dry-run`: after the plan line, one line per unit (first id, kind, bytes; albums list their ids).
-    #[arg(long, requires = "dry_run")]
+    /// Not combined with `--page-size` or `--search`.
+    #[arg(long, requires = "dry_run", conflicts_with_all = ["page_size", "search"])]
     list: bool,
     /// After the run, write a report (moved, skipped, failed, destination, times) to this `.json` or `.csv` file.
     #[arg(long, conflicts_with = "dry_run")]
@@ -556,22 +557,21 @@ fn copy_on(
     let path = state_file.unwrap_or_else(|| paths.state_file("default"));
     let mut store = FileStore::new(path);
     if page_size.is_some() || search.is_some() {
-        let query = chunk::Query {
-            filter,
-            since: limits.since,
-            until: limits.until,
-            text: search,
-        };
-        let job = chunk::ChunkJob {
+        let run = PagedRun {
             source,
             to,
-            query: &query,
+            query: chunk::Query {
+                filter,
+                since: limits.since,
+                until: limits.until,
+                text: search,
+            },
             page_size: page_size.unwrap_or(chunk::DEFAULT_PAGE),
             copy_without_label,
-            policy: continuing(),
             restart,
+            mode: PagedMode::of(dry_run, report.as_ref()),
         };
-        return paged(out, &job, account, &mut store, sleeper, screen, dry_run);
+        return paged(out, &run, account, &mut store, sleeper, screen);
     }
     screen.line(format_args!("reading the source history..."));
     let mut messages = read_history(account, from, sleeper, screen)?;
@@ -665,21 +665,59 @@ fn run(
     result
 }
 
+/// Whether a paged call only counts the matches or runs the copy (with an optional report file).
+#[derive(Debug, Clone, Copy)]
+enum PagedMode<'a> {
+    DryRun,
+    Run(Option<&'a (PathBuf, ReportFormat)>),
+}
+
+impl<'a> PagedMode<'a> {
+    const fn of(dry_run: bool, report: Option<&'a (PathBuf, ReportFormat)>) -> Self {
+        if dry_run {
+            Self::DryRun
+        } else {
+            Self::Run(report)
+        }
+    }
+}
+
+/// Inputs for a paged copy (`--page-size` or `--search`).
+#[derive(Debug)]
+struct PagedRun<'a> {
+    source: &'a ChatInfo,
+    to: ChatId,
+    query: chunk::Query,
+    page_size: usize,
+    copy_without_label: bool,
+    restart: bool,
+    mode: PagedMode<'a>,
+}
+
 /// The paged copy of a big chat (`--page-size`, `--search`): a count by pages with `--dry-run`, else the run.
 fn paged(
     out: &mut dyn Write,
-    job: &chunk::ChunkJob<'_>,
+    run: &PagedRun<'_>,
     account: &mut dyn Account,
     store: &mut FileStore,
     sleeper: &mut dyn Sleeper,
     screen: &Screen<'_>,
-    dry_run: bool,
 ) -> Result<(), CliError> {
+    let job = chunk::ChunkJob {
+        source: run.source,
+        to: run.to,
+        query: &run.query,
+        page_size: run.page_size,
+        copy_without_label: run.copy_without_label,
+        policy: continuing(),
+        restart: run.restart,
+    };
     let chunk_error = |e: chunk::ChunkError| match e {
         chunk::ChunkError::Run(e) => CliError::Run(e),
         other => CliError::Message(other.to_string()),
     };
     let mut matched = 0_usize;
+    let mut left_out = chunk::LeftOut::default();
     let mut watch = |event: chunk::Event<'_>| match event {
         chunk::Event::Destination => {
             screen.line(format_args!("reading the destination's newest messages..."));
@@ -694,7 +732,7 @@ fn paged(
                 "page {page}: {messages} messages match ({matched} so far)"
             ));
         }
-        chunk::Event::LeftOut(_) => {}
+        chunk::Event::LeftOut(skipped) => left_out = skipped,
         chunk::Event::Progress(p) => {
             screen.count(format_args!(
                 "page {}: {}/{} units done so far, {} failed{}",
@@ -706,8 +744,8 @@ fn paged(
             ));
         }
     };
-    if dry_run {
-        let found = chunk::survey_watched(job, account, store, sleeper, &STOP, &mut watch)
+    let PagedMode::Run(report) = run.mode else {
+        let found = chunk::survey_watched(&job, account, store, sleeper, &STOP, &mut watch)
             .map_err(chunk_error)?;
         writeln!(
             out,
@@ -722,9 +760,11 @@ fn paged(
             found.present
         )?;
         return Ok(());
-    }
+    };
+    let started = unix_now();
     let (outcome, progress, stats) =
-        chunk::run_watched(job, account, store, sleeper, &STOP, &mut watch).map_err(chunk_error)?;
+        chunk::run_watched(&job, account, store, sleeper, &STOP, &mut watch)
+            .map_err(chunk_error)?;
     screen.close();
     let label = match outcome {
         Outcome::Finished => "finished".to_owned(),
@@ -733,6 +773,10 @@ fn paged(
             format!("paused by Telegram for {seconds} s, run again later")
         }
     };
+    if let Some(target) = report {
+        let pair = (run.source.id, job.to);
+        write_paged_report(out, store, pair, &label, started, left_out, target)?;
+    }
     writeln!(
         out,
         "{label}: {} done ({} forwarded, {} re-uploaded, {} failed) in {} pages, at most {} messages in memory",
@@ -743,6 +787,41 @@ fn paged(
         stats.pages,
         stats.max_resident
     )?;
+    Ok(())
+}
+
+/// Write the report of a paged run from its saved state and skipped totals. The default state file is shared by all
+/// source chats and report rows carry no chat id, so only this source's entries go in.
+fn write_paged_report(
+    out: &mut dyn Write,
+    store: &FileStore,
+    (from, to): (ChatId, ChatId),
+    label: &str,
+    started: i64,
+    left_out: chunk::LeftOut,
+    target: &(PathBuf, ReportFormat),
+) -> Result<(), CliError> {
+    let (path, format) = target;
+    let mut state = store.load().map_err(transfer::RunError::from)?;
+    state.done.retain(|&(chat, _)| chat == from);
+    state.failed.retain(|f| f.chat == from);
+    let short = label.split(' ').next().unwrap_or_default();
+    report::Report::from_state(
+        &state,
+        to,
+        short,
+        started,
+        unix_now(),
+        report::Skipped {
+            duplicates: left_out.duplicates,
+            expired: left_out.expired,
+            by_limit: 0,
+            at_destination: left_out.present,
+        },
+    )
+    .write(path, *format)
+    .map_err(|e| CliError::Message(e.to_string()))?;
+    writeln!(out, "report written: {}", path.display())?;
     Ok(())
 }
 

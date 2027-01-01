@@ -46,9 +46,12 @@ cleanly (see "Stopping" in [Details](#details)).
 - **Command line:** `tgferry-cli list`, then `tgferry-cli copy --from <chat> --to <chat> --kind photo --dry-run`, then the
   same without `--dry-run`. Without `--kind` every type moves; `--copy-without-label` sends copies.
   `--dry-run --list` adds one line per unit of the plan (first message id, kind, bytes; an album shows "album of N",
-  its ids and whether it has a caption). `--report FILE.json|.csv` writes, after a real run, the moved ids (albums
-  grouped), skipped counts, failed ids with the reason, the destination chat id and the times; any other extension is
-  refused before the run. The report never holds captions, names, phone numbers or secrets.
+  its ids and whether it has a caption); it is refused with `--page-size` or `--search` (a paged dry run counts matches
+  page by page without holding a whole-chat list). `--report FILE.json|.csv` writes, after any real run, the moved ids
+  (albums grouped in a normal run; one entry per moved message in a paged run with `--page-size` or `--search`, which
+  also lists what earlier runs with the same state file moved from this source), skipped counts, failed ids with the
+  reason, the destination chat id and the times; any other extension is refused before the run. The report never holds
+  captions, names, phone numbers or secrets.
 - **Progress:** `copy` and `list` say on stderr what they are doing (each step, each page, each counted chat, counts of
   messages read and units moved, Telegram waits and retries); stdout holds only the result. In a pipe or a file the
   counts are plain lines, at most one every 5 seconds.

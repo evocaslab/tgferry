@@ -615,3 +615,183 @@ fn paged_copy_searches_by_page_and_a_rerun_copies_nothing_again() {
     r.expect("rerun");
     assert!(out.contains("finished: 0 done"), "{out}");
 }
+
+#[test]
+fn paged_copy_with_page_size_writes_the_report() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let bad = dir.path().join("r.txt");
+    let (r, _) = run_args(
+        &[
+            "copy",
+            "--demo",
+            "--from",
+            "1",
+            "--to",
+            "5",
+            "--state-file",
+            state.to_str().expect("path"),
+            "--page-size",
+            "20",
+            "--report",
+            bad.to_str().expect("path"),
+        ],
+        dir.path(),
+    );
+    assert!(r.expect_err("ext").to_string().contains(".json or .csv"));
+    assert!(!state.exists() && !bad.exists());
+
+    let mut account = big_account(3);
+    let history = account.messages.get_mut(&7).expect("history");
+    let first_uid = history[0].unique_id.clone();
+    history[1].unique_id = first_uid;
+    history[2].expired = true;
+    let report = dir.path().join("paged.json");
+    let (out, _) = said_on(
+        &mut account,
+        &[
+            "copy",
+            "--from",
+            "7",
+            "--to",
+            "8",
+            "--page-size",
+            "20",
+            "--report",
+            report.to_str().expect("path"),
+        ],
+    );
+    assert!(out.contains("report written"), "{out}");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report).expect("read")).expect("json");
+    assert_eq!(json["destination"], 8);
+    assert_eq!(json["outcome"], "finished");
+    assert_eq!(json["moved"].as_array().expect("moved").len(), 1);
+    assert_eq!(json["skipped"]["duplicates"], 1);
+    assert_eq!(json["skipped"]["expired"], 1);
+}
+
+#[test]
+fn paged_copy_with_search_writes_the_report() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let bad = dir.path().join("r.txt");
+    let (r, _) = run_args(
+        &[
+            "copy",
+            "--demo",
+            "--from",
+            "1",
+            "--to",
+            "5",
+            "--state-file",
+            state.to_str().expect("path"),
+            "--search",
+            "holiday",
+            "--report",
+            bad.to_str().expect("path"),
+        ],
+        dir.path(),
+    );
+    assert!(r.expect_err("ext").to_string().contains(".json or .csv"));
+    assert!(!state.exists() && !bad.exists());
+
+    let mut account = big_account(3);
+    let history = account.messages.get_mut(&7).expect("history");
+    history[0].caption = Some("holiday secret".to_owned());
+    history[2].caption = Some("another holiday".to_owned());
+    let report = dir.path().join("search.json");
+    let (out, _) = said_on(
+        &mut account,
+        &[
+            "copy",
+            "--from",
+            "7",
+            "--to",
+            "8",
+            "--search",
+            "holiday",
+            "--report",
+            report.to_str().expect("path"),
+        ],
+    );
+    assert!(out.contains("report written"), "{out}");
+    let text = std::fs::read_to_string(&report).expect("read");
+    assert!(!text.contains("holiday secret"), "{text}");
+    let json: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(json["destination"], 8);
+    assert_eq!(json["outcome"], "finished");
+    let moved = json["moved"].as_array().expect("moved");
+    assert_eq!(moved.len(), 2);
+    assert_eq!(moved[0]["first"], 1);
+    assert_eq!(moved[1]["first"], 3);
+}
+
+#[test]
+fn paged_report_holds_only_the_source_chat_of_a_shared_state_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("s.json");
+    let report = dir.path().join("second.json");
+    let mut account = big_account(3);
+    account.add_chat(9, "Other", ChatKind::Group, false, 2);
+    for (from, extra) in [("7", false), ("9", true)] {
+        let mut args = vec!["tgferry-cli", "copy", "--from", from, "--to", "8"];
+        args.extend(["--state-file", state.to_str().expect("path")]);
+        if extra {
+            args.extend(["--page-size", "20", "--report"]);
+            args.push(report.to_str().expect("path"));
+        }
+        let Command::Copy(args) = Cli::try_parse_from(args).expect("args").command else {
+            panic!("not a copy");
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let screen = Screen::new(&mut err, false, &Instant::now);
+        let mut pause = |_: std::time::Duration| {};
+        let mut sleeper = Countdown::new(&screen, WaitLog::default(), &mut pause);
+        copy_on(
+            &mut account,
+            *args,
+            &AppPaths::under(dir.path()),
+            &mut out,
+            &mut sleeper,
+            &screen,
+        )
+        .expect("copy");
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report).expect("read")).expect("json");
+    assert_eq!(json["moved"].as_array().expect("moved").len(), 2);
+}
+
+#[test]
+fn dry_run_list_is_refused_with_page_size_or_search() {
+    for extra in [["--page-size", "20"], ["--search", "holiday"]] {
+        let mut args = vec![
+            "tgferry-cli",
+            "copy",
+            "--demo",
+            "--from",
+            "1",
+            "--to",
+            "5",
+            "--dry-run",
+            "--list",
+        ];
+        args.extend_from_slice(&extra);
+        let err = Cli::try_parse_from(args).expect_err("conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert!(err.to_string().contains("--list"), "{err}");
+    }
+    Cli::try_parse_from([
+        "tgferry-cli",
+        "copy",
+        "--from",
+        "1",
+        "--to",
+        "5",
+        "--dry-run",
+        "--search",
+        "holiday",
+    ])
+    .expect("dry run with search alone");
+}
