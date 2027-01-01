@@ -10,9 +10,9 @@ import CopyButton from "./CopyButton.vue";
 // `focus`: move focus here when it appears or its error changes (an action the user ran failed). Errors from
 // background work (a search, a preview, a status poll) leave `focus` off, so late content never steals the caret;
 // the same error again (code and message) never moves focus.
-const props = defineProps<{ error: ApiError; focus?: boolean }>();
+const props = defineProps<{ error: ApiError; focus?: boolean; message?: string }>();
 const box = ref<HTMLElement | null>(null);
-const text = computed(() => errorText(props.error));
+const text = computed(() => props.message ?? errorText(props.error));
 const copyLabel = computed(() => t("common.copy"));
 
 /** Error, version and commit; never a phone number, a key, a password or session data (`buildErrorDetails`). */

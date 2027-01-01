@@ -980,19 +980,21 @@ impl App {
         self.after_login_step()
     }
 
-    /// End the session: Telegram is told, the session file is gone, the next start asks for the code again.
+    /// End the session: Telegram is told, the session file is gone, the next start asks for the code again. When
+    /// Telegram cannot be reached or refuses, the local state and session file are still cleared and the error is
+    /// returned so the user can end the session from another device.
     pub fn logout(&self) -> Result<AccountStatus, ApiError> {
         let mut guard = self.lock_session()?;
-        if guard.is_none() && self.running()? {
+        if self.running()? {
             return Err(ApiError::new(
                 ErrorCode::Busy,
                 "a transfer is running; stop it first",
             ));
         }
-        if let Some(s) = guard.as_mut() {
+        let server = guard.as_mut().and_then(|s| {
             let ended = s.login().sign_out().map_err(|e| telegram(&e));
-            self.counted_flood(None, ActivityKind::Login, ended)?;
-        }
+            self.counted_flood(None, ActivityKind::Login, ended).err()
+        });
         *guard = None;
         lock(&self.inner.search)?.clear();
         lock(&self.inner.histories)?.clear();
@@ -1000,15 +1002,26 @@ impl App {
         self.remember_login(LoginState::LoggedOut);
         self.set_connection(ConnectionState::NotConnected, None);
         if !self.inner.demo {
-            match std::fs::remove_file(self.inner.paths.session_file()) {
-                Ok(()) => self.single(Note::new(
+            match tgferry_core::session_store::forget(&self.inner.paths.session_file()) {
+                Ok(true) => self.single(Note::new(
                     ActivityKind::Login,
                     ActivityPhase::Ok,
                     "activity.session.removed",
                 )),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(false) => {}
                 Err(e) => return Err(files(&e)),
             }
+        }
+        if let Some(mut e) = server {
+            tracing::warn!(code = ?e.code, "logged out locally; Telegram was not told");
+            if !e.message.contains("Settings, Devices") {
+                let reason = e.message;
+                e.message = format!(
+                    "logged out on this computer, but Telegram was not told ({reason}); \
+                     end this device in Telegram, Settings, Devices"
+                );
+            }
+            return Err(e);
         }
         tracing::info!("logged out");
         Ok(AccountStatus {
