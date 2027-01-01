@@ -53,7 +53,16 @@ With your real account: [the first real run](docs/command-line.md#first-real-run
 - [Develop](docs/development.md): build, layout, releases; [ARCHITECTURE.md](ARCHITECTURE.md),
   [user stories](docs/user-stories.md), [decisions](docs/decisions/), [shared code](docs/shared-code.md),
   [needs](docs/needs.md), [brand](docs/brand.md)
-- AI agents: [skills/tgferry/SKILL.md](skills/tgferry/SKILL.md) to run it, [AGENTS.md](AGENTS.md) to change it
+
+## Use with AI agents 🤖
+
+[The skill](skills/tgferry/SKILL.md) has the commands and the rules: demo account first, a dry run before every copy, and
+the agent never sees your keys, codes or password. To change the code it reads [AGENTS.md](AGENTS.md).
+
+## How this is built
+
+Most of this code and documentation is written by AI coding agents under the maintainer's direction. Every change passes
+the repository's automated checks before it lands; not every line is reviewed by a person.
 
 ## License 📄
 
