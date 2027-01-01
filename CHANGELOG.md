@@ -7,6 +7,9 @@ versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- Copying a text message without forwarding (a protected chat or "copy without label") no longer fails as expired.
+- Turning "Stay logged in" off also deletes the session's side files at the next start.
+- The guide says when "Continue by itself" can be unticked; the install command of the command line is given in full.
 - The README says when the window offers "Save report": also after a Telegram wait it does not sit out, not while it is
   still waiting.
 - Logging out in the app while offline or when Telegram returns an error now still clears the local login and deletes

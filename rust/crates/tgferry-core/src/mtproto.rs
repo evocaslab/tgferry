@@ -1090,6 +1090,10 @@ impl Account for MtprotoAccount {
         watch: &mut dyn FnMut(FileBytes) -> ControlFlow<()>,
     ) -> CallResult<Vec<u8>> {
         self.require_login()?;
+        // `Account::download`: a message without a file gives no bytes, so text and links are still sent.
+        if !message.kind.has_file() {
+            return Ok(Vec::new());
+        }
         let peer = self.peer_ref(message.chat)?;
         let client = self.client.clone();
         let (id, total) = (message.id, message.size);
