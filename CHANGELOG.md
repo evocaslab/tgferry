@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.66] - 2027-01-01
+
 ### Fixed
 
 - The deletion check of one transfer no longer stays on screen (with its old count) after another run or a reset.
@@ -29,6 +31,7 @@ versioning: [SemVer](https://semver.org/).
 - In the command line, a paged copy (`--page-size` or `--search`) now writes the `--report` file when asked instead of
   silently skipping it, and `--dry-run --list` is refused up front with `--page-size` or `--search` instead of being
   silently ignored.
+- The agent skill gives the right package name for building the command line with the real Telegram client.
 
 ## [0.2.65] - 2026-12-28
 

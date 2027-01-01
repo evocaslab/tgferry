@@ -90,9 +90,10 @@ shows the newest open one in the status bar and all of them in the activity pane
 
 `.github/workflows/app.yml` (workflow `app`): `gate` (the `just q-check` gate) on every change; `bundle-linux` on
 pushes to `main`, `v*` tags and manual runs; `bundle-windows` on `v*` tags (its failure fails the run); `auto-release` after a green
-push to `main` that changed the app bumps the patch version and CHANGELOG (`just app-release-bump`), pushes the commit
-and the tag `vX.Y.Z` and starts the workflow on that tag; `release` publishes the archives with their `.sha256` and a
-build provenance attestation. Archives are portable and unsigned (`scripts/app-bundle.sh`).
+push to `main` tags the manifests' version `vX.Y.Z` when it has no tag yet and starts the workflow on that tag (the
+version and CHANGELOG are raised beforehand by a pull request, `just release`; nothing pushes to `main`); `release`
+publishes the archives with their `.sha256` and a build provenance attestation. Archives are portable and unsigned
+(`scripts/app-bundle.sh`).
 
 ## Invariants
 

@@ -39,13 +39,17 @@ when it is set); a `v*` tag
 also builds Windows (GitHub-hosted; a failure fails the run, the Linux archive is still released) and attaches the archives to the release (a manual run builds Windows
 with `windows: true`). It needs no secret beyond the default `GITHUB_TOKEN`.
 
-Releases are automatic: after a green push to `main` that changed the app (`rust/`, `app/`, `assets/`, the guides or
-the bundle script) since the last `v*` tag, the job `auto-release` bumps the patch version and the CHANGELOG
-(`just app-release-bump`), pushes the commit "Release X.Y.Z" and the tag `vX.Y.Z`, and starts the workflow on that
-tag, which publishes the release: each archive with its `.sha256`, notes from the CHANGELOG, and a build provenance
-attestation. A minor or major release: run
-`just app-release-bump --minor`, commit "Release X.Y.Z", tag `vX.Y.Z` and push both by hand. After an automatic
-release, `main` on GitHub is one commit ahead: pull before the next change.
+A release goes through a pull request, because `main` takes changes only that way:
+
+1. On a branch from `main`: `just release` (the gate, then the patch version and CHANGELOG bump; `--minor` or `--major`
+   for a bigger one).
+2. Commit "Release X.Y.Z", push the branch and land it by a pull request.
+3. After the green push to `main`, the job `auto-release` sees a version without a tag, tags that commit `vX.Y.Z` and
+   starts the workflow on the tag, which publishes the release: each archive with its `.sha256`, notes from the
+   CHANGELOG, and a build provenance attestation.
+
+A green push whose version is tagged already releases nothing; the run's notice says so. If a tag exists but its
+GitHub release does not, start the tag run by hand: `gh workflow run app.yml --ref vX.Y.Z`.
 
 Remote download (Linux, no tag needed): every push to `main` keeps the Linux archive as a workflow artifact for 14 days
 (`tgferry-Linux-X64`; the Windows one comes with a release). `just app-fetch-linux` (needs `gh` logged in) downloads the

@@ -15,12 +15,11 @@
 #                   copy, which may have no hosted minutes). The release publishes the Linux archive either way
 #   docker-check    dispatch with `docker: true` only (it needs Docker; locally: `just app-bundle-docker-check`)
 #
-# Releases happen on their own (job auto-release): a green push to main that changed the app since the last v* tag
-# bumps the patch version and the CHANGELOG (scripts/app-release.sh bump), commits "Release X.Y.Z" as
-# github-actions[bot], pushes it with the tag vX.Y.Z, then starts this workflow on that tag (workflow_dispatch: a tag
-# pushed with GITHUB_TOKEN starts no workflow by itself). The tag run builds the archives again under the new version
-# and the job release publishes them with a .sha256 each. A hand-pushed v* tag still works the same way. No loop: a
-# GITHUB_TOKEN push starts no run, and auto-release also skips bot and release commits.
+# A release goes through a pull request: a branch raises the version and the CHANGELOG (`just release`) and lands on
+# main like any change; nothing here pushes to main. Job auto-release: a green push to main whose manifest version has
+# no tag vX.Y.Z yet tags that commit, pushes the tag only, then starts this workflow on it (workflow_dispatch: a tag
+# pushed with GITHUB_TOKEN starts no workflow by itself). The tag run builds the archives again
+# and the job release publishes them with a .sha256 each. A hand-pushed v* tag still works the same way.
 name: app
 
 on:
@@ -180,18 +179,14 @@ jobs:
       - name: Build up to the toolchain stage and check the tools
         run: scripts/app-bundle-docker.sh --check
 
-  # After a green push to main: bump, tag and start the tag run (see the header). Only a push event on main, never a
-  # commit by the bot or a "Release X.Y.Z" commit, and only when the app changed since the last v* tag.
+  # After a green push to main: tag an untagged version and start the tag run (see the header). Never pushes to main.
   auto-release:
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main'
-      && github.actor != 'github-actions[bot]'
-      && !startsWith(github.event.head_commit.message, 'Release ')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [gate, bundle-linux]
     runs-on: ${{ github.event.repository.private && vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
-      contents: write # push the release commit and the tag
+      contents: write # push the tag
       actions: write # start this workflow on the new tag
     concurrency:
       group: auto-release
@@ -203,6 +198,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/gh-cli # zizmor: ignore[self-repository] the ./ form works on every runner version
         id: gh
+      # A tag is due when the manifests' version has none yet (the rule: scripts/app-release.sh, command `decide`).
       - name: Decide whether to release
         id: decide
         env:
@@ -213,47 +209,29 @@ jobs:
           # persist-credentials is off, so a private repository needs the token for this fetch (as for the push below).
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
             fetch --quiet --tags origin main
-          # A newer push to main has its own run, which releases (or not) instead of this one.
-          if [ "$(git rev-parse origin/main)" != "$SHA" ]; then
-            echo "::notice::main moved past $SHA: the newer run decides the release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
-          # Release only when the shipped app changed: build settings and dev dependencies alone do not count, the
-          # Rust lock file does (the rule is in the header of scripts/app-release.sh, command `changed`).
-          changed=yes
-          if [ -n "$last" ]; then changed="$(scripts/app-release.sh changed "$last" "$SHA")"; fi
-          if [ "$changed" = no ]; then
-            echo "::notice::No app change since $last: no release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "release=true" >> "$GITHUB_OUTPUT"
-      - name: Bump the version and the CHANGELOG, commit, tag, push
-        id: bump
-        if: steps.decide.outputs.release == 'true'
+          tag="$(scripts/app-release.sh decide "$SHA")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Tag the tested commit
+        if: steps.decide.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ steps.decide.outputs.tag }}
         run: |
           set -euo pipefail
-          version="$(scripts/app-release.sh bump)"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add CHANGELOG.md rust/Cargo.toml rust/Cargo.lock app/src-tauri/Cargo.toml app/ui/package.json
-          git commit --quiet -m "Release $version" -m "Automatic patch release by the app workflow (job auto-release)."
-          git tag -a "v$version" -m "v$version"
-          # One atomic push: the commit lands on main and the tag exists, or neither (main moved: the next run releases).
+          git tag -a "$TAG" -m "$TAG" "$SHA"
+          # Only the tag: main takes changes by pull request (ruleset "main: gate required").
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            push --atomic "https://github.com/$REPO.git" HEAD:refs/heads/main "refs/tags/v$version"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+            push "https://github.com/$REPO.git" "refs/tags/$TAG"
       - name: Start the release run on the tag
-        if: steps.decide.outputs.release == 'true'
+        if: steps.decide.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.bump.outputs.tag }}
+          TAG: ${{ steps.decide.outputs.tag }}
           GH_BIN: ${{ steps.gh.outputs.bin }}
         run: '"$GH_BIN" workflow run app.yml --ref "$TAG"'
 

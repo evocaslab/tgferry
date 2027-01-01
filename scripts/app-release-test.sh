@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of `app-release.sh changed` on a throwaway repository: which commits make a release.
+# Tests of `app-release.sh changed` and `decide` on a throwaway repository: what changes the app, and when a tag is due.
 #
 # Usage: scripts/app-release-test.sh
 set -euo pipefail
@@ -69,5 +69,50 @@ expect yes "devDependencies with app code"
 echo x >README.md
 expect no "a file the archives do not hold"
 
-[ "$failed" -eq 0 ] && echo "app-release changed: 7 cases pass"
+# `decide`: origin/main is the ref the workflow fetches before it asks.
+mkdir -p app/src-tauri
+echo 'version = "1.2.3"' >rust/Cargo.toml
+echo 'version = "1.2.3"' >app/src-tauri/Cargo.toml
+git add -A
+git commit -qm "version 1.2.3"
+# A merge commit, as a landed pull request leaves on main.
+git checkout -qb side
+echo side >side.txt
+git add -A
+git commit -qm side
+git checkout -q -
+git merge -q --no-ff -m "Merge pull request #1" side
+head="$(git rev-parse HEAD)"
+git update-ref refs/remotes/origin/main "$head"
+
+# decide_is <stdout> <stderr substring> <name>
+decide_is() {
+  local got said
+  got="$(scripts/app-release.sh decide "$head" 2>err)"
+  said="$(cat err)"
+  if [ "$got" != "$1" ] || [[ "$said" != *"$2"* ]]; then
+    echo "FAIL $3: want '$1' / '$2', got '$got' / '$said'" >&2
+    failed=1
+  fi
+}
+
+decide_is v1.2.3 "" "an untagged version on a merge commit"
+
+git tag v1.2.3 HEAD~1
+decide_is "" "v1.2.3 is tagged already (no app change since then)" "a tagged version"
+
+git tag -f v1.2.3 "$(git rev-list --max-parents=0 HEAD)" >/dev/null
+mkdir -p app/ui/src
+echo x >app/ui/src/main.ts
+git add -A
+git commit -qm "app change"
+head="$(git rev-parse HEAD)"
+git update-ref refs/remotes/origin/main "$head"
+decide_is "" "the app changed since v1.2.3" "a tagged version with app changes"
+
+git tag -d v1.2.3 >/dev/null
+git update-ref refs/remotes/origin/main HEAD~1
+decide_is "" "main moved past $head" "main moved"
+
+[ "$failed" -eq 0 ] && echo "app-release: 7 changed and 4 decide cases pass"
 exit "$failed"
