@@ -7,6 +7,8 @@ versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- The README says when the window offers "Save report": also after a Telegram wait it does not sit out, not while it is
+  still waiting.
 - Logging out in the app while offline or when Telegram returns an error now still clears the local login and deletes
   the session file (and its side files), while telling you that Telegram could not be reached so the session can be
   ended from another device.
