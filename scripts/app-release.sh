@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Version bump and release notes for the app; the workflow `app` (job auto-release) runs it after a green push to main.
+# Version bump, tag decision and release notes for the app. A release goes through a pull request: `bump` on a branch,
+# and after the landing the workflow `app` (job auto-release) asks `decide` which tag to put on the green commit.
 #
 # Usage:
 #   scripts/app-release.sh bump [--minor|--major] [--dry-run]
@@ -9,6 +10,10 @@
 #       v* tag (merges and release commits left out). Prints the new version (only that with --dry-run, no file changes).
 #   scripts/app-release.sh notes <X.Y.Z|vX.Y.Z>
 #       Print that version's CHANGELOG.md section body (empty output when there is none).
+#   scripts/app-release.sh decide <sha>
+#       For the checked out commit <sha>, after `git fetch --tags origin main`: print `vX.Y.Z` (the manifests' version)
+#       when that tag is due on <sha>, else print nothing and say why on stderr (a GitHub `::notice::`): main moved
+#       past <sha>, or the version is tagged already.
 #   scripts/app-release.sh changed <since> [ref]
 #       Print `yes` when a new release is due (the shipped app changed between <since> and ref, default HEAD), else `no`.
 #       What the archives are built from: rust, app, assets, the guides and the bundle script. Build settings never
@@ -16,7 +21,7 @@
 #       app/ui/package.json does not count, nor does the pnpm-lock.yaml change that comes with it; a lock file change
 #       on its own counts, and so does rust/Cargo.lock.
 #
-# No commit, no tag, no push: the caller does that (`just app-release-bump` locally, the workflow in CI).
+# No commit, no tag, no push: the caller does that (a person the commit, the workflow in CI the tag).
 # Linux + macOS (bash 3.2, POSIX awk).
 set -euo pipefail
 
@@ -24,7 +29,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 usage() {
-  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed -e '/^set -euo/d' -e 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -47,6 +52,44 @@ rewrite() {
   fi
 }
 
+# The version of both cargo manifests; they must agree and be a plain X.Y.Z.
+manifest_version() {
+  local core shell
+  core="$(current_version)"
+  shell="$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -n1)"
+  if [ "$core" != "$shell" ]; then
+    echo "version mismatch: rust/Cargo.toml has $core, app/src-tauri/Cargo.toml has $shell" >&2
+    return 1
+  fi
+  if ! printf '%s\n' "$core" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "not a plain X.Y.Z version: $core" >&2
+    return 1
+  fi
+  echo "$core"
+}
+
+cmd_decide() {
+  [ $# -eq 1 ] || usage 2
+  local sha="$1" main version tag last since="no app change since then"
+  main="$(git rev-parse --verify refs/remotes/origin/main)"
+  # A newer push to main has its own run, which decides instead of this one.
+  if [ "$main" != "$sha" ]; then
+    echo "::notice::main moved past $sha: the newer run decides the release." >&2
+    return
+  fi
+  version="$(manifest_version)"
+  tag="v$version"
+  if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    echo "$tag"
+    return
+  fi
+  last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$sha" 2>/dev/null || true)"
+  if [ -n "$last" ] && [ "$(cmd_changed "$last" "$sha")" = yes ]; then since="the app changed since $last"; fi
+  echo "::notice::$tag is tagged already ($since). To release: on a branch run \`just release\`, commit" \
+    "\"Release X.Y.Z\" and land it by a pull request. If $tag has no GitHub release:" \
+    "\`gh workflow run app.yml --ref $tag\`." >&2
+}
+
 cmd_bump() {
   local part=patch dry=0
   while [ $# -gt 0 ]; do
@@ -60,17 +103,8 @@ cmd_bump() {
     shift
   done
 
-  local old shell_old major minor patch new
-  old="$(current_version)"
-  shell_old="$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -n1)"
-  if [ "$old" != "$shell_old" ]; then
-    echo "version mismatch: rust/Cargo.toml has $old, app/src-tauri/Cargo.toml has $shell_old" >&2
-    exit 1
-  fi
-  if ! printf '%s\n' "$old" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-    echo "not a plain X.Y.Z version: $old" >&2
-    exit 1
-  fi
+  local old major minor patch new
+  old="$(manifest_version)"
   major="${old%%.*}"
   minor="${old#*.}"
   minor="${minor%%.*}"
@@ -176,6 +210,7 @@ case "$sub" in
   bump) cmd_bump "$@" ;;
   notes) cmd_notes "$@" ;;
   changed) cmd_changed "$@" ;;
+  decide) cmd_decide "$@" ;;
   -h | --help) usage 0 ;;
   *) echo "unknown command: $sub" >&2; usage 2 ;;
 esac

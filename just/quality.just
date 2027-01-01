@@ -2,7 +2,7 @@
 [group('quality')]
 q-check: q-lint q-types q-test app-check q-release-test
 
-# Which commits make a release: the cases of `app-release.sh changed`.
+# When a release tag is due: the cases of `app-release.sh changed` and `decide`.
 [group('quality')]
 q-release-test:
     scripts/app-release-test.sh

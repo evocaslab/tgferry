@@ -56,10 +56,10 @@ zone's `needs` goes into `needs` in the same commit.
 | T4 nightly | `.github/workflows/nightly.yml`, 01:17 UTC and on request (`gh workflow run nightly.yml`) | `just app-e2e` (Playwright axe, keyboard, 200 % text), and in a second job `just rust-deny` (cargo-deny); blocks no merge or release; run `app-e2e` by hand too after a UI change |
 
 - Environments: none (no server, no stage; a rule-4 criterion would need a real Telegram account, which the maintainer
-  tests by hand on the `mtproto` feature). Promotion is a tag: the job `auto-release` (green push to main that changed
-  the app since the last `v*` tag; `scripts/app-release.sh bump`; by hand `just release`, which runs the gate first) commits
-  `Release X.Y.Z`, tags `vX.Y.Z` and starts the tag run; the job `release` publishes the Linux and Windows archives
-  with a `.sha256` each. The smoke is the archive build (`bundle-linux`, `just app-bundle-docker`); there is no
+  tests by hand on the `mtproto` feature). Promotion is a tag, and a release goes through a pull request: on a branch
+  `just release` (the gate, then `scripts/app-release.sh bump`), commit `Release X.Y.Z`, land it. The job `auto-release`
+  (green push to main) tags a version that has no `vX.Y.Z` yet and starts the tag run; it never pushes to main. The job
+  `release` publishes the Linux and Windows archives with a `.sha256` each. The smoke is the archive build (`bundle-linux`, `just app-bundle-docker`); there is no
   separate smoke recipe. Rollback: the previous tag's archive.
   The shared release kit (`rust-cli-release` of `evocaslab/.github`) is not used: the archives are desktop app bundles
   that `app.yml` builds, not one plain CLI binary.
