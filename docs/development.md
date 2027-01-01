@@ -8,6 +8,7 @@ cargo feature `mtproto`.
 Nothing here touches Telegram. You need `just` and Rust; the window and the checks need more ([Needs](needs.md)).
 
 ```bash
+just app-install             # UI packages, once (needs Node.js and pnpm)
 just q-check                 # the whole gate (fmt, clippy, tests, UI checks)
 just rust-cli list --demo    # the CLI on the fake account
 just rust-cli copy --demo --from 1 --to 5 --kind photo --dry-run

@@ -1,7 +1,8 @@
 # The command line and its details
 
 For engineers; the step-by-step guide for everyone is [GUIDE.en.md](GUIDE.en.md) (Ukrainian: [GUIDE.md](GUIDE.md)).
-The release archives hold the window only: install `tgferry-cli` with Cargo or build it from a clone.
+The release archives hold the window only: install `tgferry-cli` with
+`cargo install evocaslab-tgferry-cli --features mtproto --locked` or build it from a clone.
 
 ## First real run
 

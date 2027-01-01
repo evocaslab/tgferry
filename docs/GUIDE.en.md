@@ -64,7 +64,7 @@ again, and switch off any VPN.
 - "Wrong code": the code is old or mistyped. Ask for a new one.
 - "Wrong password": check the two-step password and try again.
 - "Waiting for Telegram": Telegram asked the app to slow down. It shows how long is left and continues by itself
-  while open. You can pause or cancel, or untick "Continue by itself". "Your account is at risk" (3 waits in an hour,
+  while open. You can pause or cancel; to stop it continuing by itself, untick "Continue by itself" before you press Start. "Your account is at risk" (3 waits in an hour,
   or one over 15 minutes): the transfer goes on, but it is safer to pause it and try again some hours later.
 - A chat does not allow forwarding: the app copies the messages instead, which is slower.
 - The app closed in the middle (or crashed), or you paused: open it again and press Resume (it never starts by itself; copied items are not sent twice). A saved request that cannot be read is kept aside and you start again.

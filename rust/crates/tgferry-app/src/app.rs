@@ -653,8 +653,8 @@ impl App {
         if c.stay_logged_in {
             return;
         }
-        match std::fs::remove_file(paths.session_file()) {
-            Ok(()) => {
+        match tgferry_core::session_store::forget(&paths.session_file()) {
+            Ok(true) => {
                 tracing::info!("stay logged in is off: the saved session was removed");
                 self.single(Note::new(
                     ActivityKind::Login,
@@ -662,7 +662,7 @@ impl App {
                     "activity.session.forgotten",
                 ));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(false) => {}
             Err(e) => tracing::warn!(error = %e, "the saved session could not be removed"),
         }
     }
