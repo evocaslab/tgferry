@@ -14,6 +14,9 @@ versioning: [SemVer](https://semver.org/).
   it only as moved, and deletion can offer it. A message that fails on more than one run is listed once.
 - With a date range set, a duplicate sent outside the range no longer hides a matching message or album inside the range
   (an album is still kept or dropped whole by its first message).
+- In the command line, a paged copy (`--page-size` or `--search`) now writes the `--report` file when asked instead of
+  silently skipping it, and `--dry-run --list` is refused up front with `--page-size` or `--search` instead of being
+  silently ignored.
 
 ## [0.2.65] - 2026-12-28
 
