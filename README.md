@@ -32,8 +32,8 @@ To try the command line on a pretend account, without Telegram, from a clone wit
 
 ```bash
 just rust-cli list --demo
-just rust-cli copy --demo --from 1 --to 5 --kind photo --dry-run     # the plan only
-just rust-cli copy --demo --from 1 --to 5 --kind photo
+just rust-cli copy --demo --from 1 --to 5 --dry-run     # the plan only; add --kind photo for photos alone
+just rust-cli copy --demo --from 1 --to 5
 ```
 
 The last line it prints says what happened:
