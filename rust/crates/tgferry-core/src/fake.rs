@@ -152,6 +152,8 @@ pub struct FakeAccount {
     pub script: VecDeque<TransferError>,
     /// One flood wait of `.1` seconds, handed out by the first call after `.0` sends were accepted.
     pub flood_after: Option<(usize, u32)>,
+    /// Failures handed out by the next [`Account::delete_messages`] calls only.
+    pub delete_script: VecDeque<TransferError>,
     /// Failures handed out by the next [`Account::messages_page`] calls only.
     pub search_script: VecDeque<TransferError>,
     /// Failures handed out by the next [`Account::history_page`] calls only.
@@ -618,6 +620,7 @@ impl Account for FakeAccount {
     }
 
     fn delete_messages(&mut self, chat: ChatId, messages: &[MessageId]) -> CallResult<()> {
+        self.delete_script.pop_front().map_or(Ok(()), Err)?;
         self.scripted()?;
         let Some(history) = self.messages.get_mut(&chat) else {
             return Err(TransferError::Fatal(format!("unknown chat {chat}")));

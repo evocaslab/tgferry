@@ -11,6 +11,31 @@ use crate::resume::MemoryStore;
 const SRC: ChatId = 1;
 const TO: ChatId = 99;
 
+#[test]
+fn a_fatal_error_while_the_destination_is_read_fails_the_run_and_sends_nothing() {
+    let mut a = account(3);
+    a.script
+        .push_back(TransferError::Fatal("CHAT_ADMIN_REQUIRED".to_owned()));
+    let source = src(&a);
+    let query = everything();
+    let mut store = MemoryStore::default();
+    let error = run(
+        &job(&source, &query, 20),
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect_err("fatal");
+    assert!(
+        matches!(&error, ChunkError::Call(TransferError::Fatal(m)) if m == "CHAT_ADMIN_REQUIRED"),
+        "{error:?}"
+    );
+    assert!(a.sent.is_empty());
+    assert!(a.script.is_empty());
+}
+
 fn account(photos: usize) -> FakeAccount {
     let mut a = FakeAccount::default();
     a.add_chat(SRC, "source", ChatKind::Group, false, photos);

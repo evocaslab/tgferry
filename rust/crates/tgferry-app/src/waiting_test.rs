@@ -536,3 +536,63 @@ fn repeated_waits_are_counted_and_warn_but_the_transfer_goes_on() {
         (2, 1)
     );
 }
+
+/// What the status bar shows now: the newest open operation.
+fn bar(app: &App) -> Option<String> {
+    app.activity(crate::dto::ActivitySince { since: 0 })
+        .expect("activity")
+        .current
+        .map(|e| e.text)
+}
+
+#[test]
+fn the_status_bar_is_idle_once_a_continued_wait_has_finished() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[1]);
+    app.transfer_start(&request(None)).expect("start");
+    until(&app, TransferState::Finished);
+    app.wait_idle();
+    assert_eq!(bar(&app), None);
+}
+
+#[test]
+fn a_paused_or_cancelled_wait_leaves_the_status_bar() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = app(dir.path(), &[3600, 3600]);
+    app.transfer_start(&request(None)).expect("start");
+    until(&app, TransferState::Waiting);
+    app.transfer_pause().expect("pause");
+    assert_eq!(bar(&app), None);
+    let resumed = app.transfer_resume().expect("resume");
+    assert_eq!(resumed.state, TransferState::Waiting);
+    app.transfer_cancel().expect("cancel");
+    app.wait_idle();
+    assert_eq!(bar(&app), None);
+}
+
+#[test]
+fn a_real_app_paces_its_calls_also_when_a_wait_is_restored() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let seed = App::with_factory(
+        paths.clone(),
+        crate::session::demo_factory(),
+        false,
+        Duration::ZERO,
+    );
+    pending::save(
+        &seed.pending_file(),
+        &Pending {
+            request: request(None),
+            status: TransferStatus {
+                resume_at_ms: Some(activity::now_ms() + 3_600_000),
+                ..flood_end(3600)
+            },
+            auto: true,
+        },
+    );
+    let app = App::with_delay(paths, false, Duration::ZERO);
+    assert_eq!(status(&app).state, TransferState::Waiting);
+    assert!(app.inner.pace.is_some(), "no call spacing");
+    app.transfer_cancel().expect("cancel");
+}

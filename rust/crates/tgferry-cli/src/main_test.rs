@@ -50,6 +50,19 @@ fn run_args(args: &[&str], root: &std::path::Path) -> (Result<(), CliError>, Str
 }
 
 #[test]
+fn copy_takes_a_negative_channel_id_as_the_value_of_from_and_to() {
+    let cli = Cli::try_parse_from([
+        "tgferry-cli",
+        "copy",
+        "--from",
+        "-1001234567890",
+        "--to",
+        "-1009876543210",
+    ]);
+    assert!(cli.is_ok(), "{:?}", cli.map(|_| ()));
+}
+
+#[test]
 fn demo_login_walks_phone_code_and_password() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (r, out) = run_with(

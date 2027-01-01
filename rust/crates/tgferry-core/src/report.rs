@@ -414,4 +414,15 @@ mod tests {
         );
         assert!(!lines.join("\n").contains("secret words"));
     }
+
+    #[test]
+    fn an_album_captioned_on_a_later_item_says_it_has_a_caption() {
+        let (mut plan, _) = fake_run();
+        let album = &mut plan.entries[1].items;
+        album[1].caption = album[0].caption.take();
+        assert_eq!(
+            list_lines(&plan)[1],
+            "11 photo 200 bytes album of 2 [11, 12] caption: yes"
+        );
+    }
 }

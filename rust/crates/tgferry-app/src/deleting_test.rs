@@ -112,3 +112,43 @@ fn the_delete_check_shows_a_growing_count_and_can_be_stopped() {
     // The next check starts afresh and finishes.
     app.delete_preview().expect("a full check");
 }
+
+#[test]
+fn a_deletion_telegram_refuses_is_reported_with_what_failed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let factory: Factory = Box::new(move |_| {
+        let mut fake = FakeAccount::demo();
+        fake.delete_script
+            .push_back(tgferry_core::traits::TransferError::Fatal(
+                "MESSAGE_DELETE_FORBIDDEN".to_owned(),
+            ));
+        let mut session = DemoSession::with_account(fake);
+        session.request_code("+380501234567").expect("code asked");
+        session.submit_code("12345").expect("logged in");
+        Ok(Box::new(session))
+    });
+    let app = App::with_factory(AppPaths::under(dir.path()), factory, true, Duration::ZERO);
+    app.transfer_start(&TransferRequest {
+        from: 1,
+        to: 5,
+        kinds: vec![ContentType::Photo],
+        copy_without_label: false,
+        range: RangeRequest::default(),
+        page_size: None,
+        search: None,
+        restart: None,
+        auto_continue: None,
+    })
+    .expect("start");
+    app.wait_idle();
+    let count = app.delete_preview().expect("check").count;
+    let result = app
+        .delete_run(&DeleteRequest { count })
+        .expect("a result, not an error");
+    assert_eq!((result.deleted, result.failed), (0, count));
+    assert!(
+        result
+            .message
+            .is_some_and(|m| m.contains("MESSAGE_DELETE_FORBIDDEN"))
+    );
+}
