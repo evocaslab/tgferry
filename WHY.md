@@ -48,4 +48,4 @@ Checked on 2026-12-31.
 - Telegram Migrator: <https://github.com/warl0ckwraith/telegram-migrator>
 - Telezy: <https://github.com/metimol/Telezy>
 - tgfwd: <https://github.com/awdr74100/telegram-forwarder>
-- What tgferry does: [README](README.md#current-state)
+- What tgferry does: [README](README.md)

@@ -16,8 +16,12 @@ parts:
   trust:
     present: [LICENSE, LICENSE-MIT, LICENSE-APACHE, SECURITY.md]
   help:
-    exempt: one maintainer and no outside contributions yet; the README covers setup and the gate
+    exempt: one maintainer and no outside contributions yet; docs/development.md covers setup and the gate
   agents:
     present: [AGENTS.md, skills/tgferry/SKILL.md]
 boundaries: # the layer rules of AGENTS.md: the core stands alone, only app/ui/src/api talks to the backend
   cmd: [bash, scripts/boundaries.sh]
+# The README stays a front page: a warning of `readme-shape` fails here, and the limit may only go down.
+readme_shape:
+  max_lines: 80
+  strict: true

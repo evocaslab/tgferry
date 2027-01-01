@@ -1,5 +1,5 @@
 //! Spacing between Telegram calls, so a transfer meets fewer `FLOOD_WAIT`s. Telegram publishes no rate numbers for
-//! user accounts, so the intervals are a judgement (the README says which). After a wait the interval doubles, up to a
+//! user accounts, so the intervals are a judgement (docs/command-line.md says which). After a wait the interval doubles, up to a
 //! cap; every [`CALM`] successes in a row take a fifth off it again, never below the default.
 
 use std::ops::ControlFlow;
