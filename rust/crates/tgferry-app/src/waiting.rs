@@ -384,9 +384,10 @@ impl App {
         if !current() {
             return;
         }
+        // Said and over: the run that follows is its own operation.
         let op = self.begin(Note::new(
             ActivityKind::Transfer,
-            ActivityPhase::Progress,
+            ActivityPhase::Ok,
             "activity.wait.over",
         ));
         self.set_connection(ConnectionState::Connected, None);

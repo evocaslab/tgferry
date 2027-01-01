@@ -569,17 +569,26 @@ fn the_status_bar_is_idle_once_a_continued_wait_has_finished() {
 
 #[test]
 fn a_paused_or_cancelled_wait_leaves_the_status_bar() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let app = app(dir.path(), &[3600, 3600]);
-    app.transfer_start(&request(None)).expect("start");
-    until(&app, TransferState::Waiting);
-    app.transfer_pause().expect("pause");
-    assert_eq!(bar(&app), None);
-    let resumed = app.transfer_resume().expect("resume");
-    assert_eq!(resumed.state, TransferState::Waiting);
-    app.transfer_cancel().expect("cancel");
-    app.wait_idle();
-    assert_eq!(bar(&app), None);
+    for give_up in [App::transfer_pause, App::transfer_cancel] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let seed = app(dir.path(), &[]);
+        pending::save(
+            &seed.pending_file(),
+            &Pending {
+                request: request(None),
+                status: TransferStatus {
+                    resume_at_ms: Some(activity::now_ms() + 3_600_000),
+                    ..flood_end(3600)
+                },
+                auto: true,
+            },
+        );
+        let app = app(dir.path(), &[]);
+        assert_eq!(bar(&app).as_deref(), Some("activity.wait.restored"));
+        give_up(&app).expect("given up");
+        app.wait_idle();
+        assert_eq!(bar(&app), None);
+    }
 }
 
 #[test]
