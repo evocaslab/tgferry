@@ -7,6 +7,13 @@ versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- The deletion check of one transfer no longer stays on screen (with its old count) after another run or a reset.
+- The app spaces its calls to Telegram also after it restores a waiting transfer at start.
+- `tgferry-cli copy` takes a negative channel id after `--from` and `--to`.
+- The status bar no longer shows "waiting" after a wait ends, is paused or is cancelled.
+- An album with its caption on a later item is listed as captioned.
+- The phone number is sent once, also on a double click; a "Stay logged in" choice that cannot be saved goes back.
+- A message sent after a Telegram wait is recorded even when saving the state failed during the wait.
 - Copying a text message without forwarding (a protected chat or "copy without label") no longer fails as expired.
 - Turning "Stay logged in" off also deletes the session's side files at the next start.
 - The guide says when "Continue by itself" can be unticked; the install command of the command line is given in full.

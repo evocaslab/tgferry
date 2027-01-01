@@ -271,7 +271,9 @@ fn unit_line(entry: &PlanEntry) -> String {
     );
     if entry.is_album() {
         let ids: Vec<String> = entry.items.iter().map(|m| m.id.to_string()).collect();
-        let caption = if first.caption.is_some() { "yes" } else { "no" };
+        // Telegram puts an album's caption on any one item, not always the first.
+        let captioned = entry.items.iter().any(|m| m.caption.is_some());
+        let caption = if captioned { "yes" } else { "no" };
         line = format!(
             "{line} album of {} [{}] caption: {caption}",
             entry.items.len(),

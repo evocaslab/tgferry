@@ -519,6 +519,15 @@ watch(ended, (now) => {
   }
 });
 
+// The delete check belongs to the run that just finished: another run or a reset must not delete by its count.
+watch(state, (now) => {
+  if (now === "finished") return;
+  deleteInfo.value = null;
+  deleteResult.value = null;
+  deleteError.value = null;
+  deleteConfirmed.value = false;
+});
+
 // The position follows the choice, and what a run that starts, ends or is reset leaves behind.
 watch([from, to, ticked, since, until, searchText, state], () => void loadPosition());
 

@@ -337,6 +337,13 @@ pub fn run(
             },
         );
         if let Some(e) = saving.failed {
+            // The item may have gone out after the wait: keep its record before giving up.
+            if let Ok(used) = result {
+                mark_done(entry, used, &mut progress, &mut state);
+                if let Err(again) = store.save(&state) {
+                    tracing::warn!(error = %again, "the state could not be saved after the wait");
+                }
+            }
             return Err(e.into());
         }
         match result {

@@ -525,15 +525,20 @@ impl App {
     /// at once. Resume continues it.
     pub fn transfer_pause(&self) -> Result<TransferStatus, ApiError> {
         let mut slot = lock(&self.inner.transfer)?;
+        let mut stopped_wait = false;
         if slot.busy {
             self.inner.control.request_stop();
         } else if slot.status.state == TransferState::Waiting {
             slot.round += 1;
             slot.status.state = TransferState::Paused;
             self.keep(slot.request.as_ref(), &slot.status, false);
+            stopped_wait = true;
         }
         let status = slot.status.clone();
         drop(slot);
+        if stopped_wait {
+            self.single(activity::transfer_end(&status));
+        }
         Ok(self.with_waits(status))
     }
 
@@ -541,10 +546,12 @@ impl App {
     /// same chats sends nothing twice.
     pub fn transfer_cancel(&self) -> Result<TransferStatus, ApiError> {
         let mut slot = lock(&self.inner.transfer)?;
+        let mut gave_up_wait = false;
         if slot.busy {
             slot.cancel = true;
             self.inner.control.request_stop();
         } else {
+            gave_up_wait = slot.status.state == TransferState::Waiting;
             slot.round += 1;
             slot.status = idle();
             slot.request = None;
@@ -554,6 +561,13 @@ impl App {
         }
         let status = slot.status.clone();
         drop(slot);
+        if gave_up_wait {
+            self.single(Note::new(
+                ActivityKind::Transfer,
+                ActivityPhase::Cancel,
+                "activity.transfer.cancelled",
+            ));
+        }
         Ok(self.with_waits(status))
     }
 }
