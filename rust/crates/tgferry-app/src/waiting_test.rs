@@ -548,10 +548,22 @@ fn bar(app: &App) -> Option<String> {
 #[test]
 fn the_status_bar_is_idle_once_a_continued_wait_has_finished() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let app = app(dir.path(), &[1]);
-    app.transfer_start(&request(None)).expect("start");
-    until(&app, TransferState::Finished);
+    // A restored wait goes on through the timer, as a wait too long to sit out inside a run does.
+    let seed = app(dir.path(), &[]);
+    pending::save(
+        &seed.pending_file(),
+        &Pending {
+            request: request(None),
+            status: TransferStatus {
+                resume_at_ms: Some(activity::now_ms() - 1),
+                ..flood_end(30)
+            },
+            auto: true,
+        },
+    );
+    let app = app(dir.path(), &[]);
     app.wait_idle();
+    assert_eq!(status(&app).state, TransferState::Finished);
     assert_eq!(bar(&app), None);
 }
 
