@@ -795,3 +795,50 @@ fn succeeding_removes_only_that_chat_and_message_and_keeps_order() {
     assert_eq!((out, p.done, p.failed), (Outcome::Finished, 1, 0));
     assert_eq!(store.state.failed, vec![other_chat, other_message]);
 }
+
+/// A state file that cannot be written once.
+#[derive(Default)]
+struct FailsOnce {
+    inner: MemoryStore,
+    failed: bool,
+}
+
+impl ResumeStore for FailsOnce {
+    fn load(&self) -> Result<crate::resume::State, StoreError> {
+        self.inner.load()
+    }
+
+    fn save(&mut self, state: &crate::resume::State) -> Result<(), StoreError> {
+        if !std::mem::replace(&mut self.failed, true) {
+            return Err(StoreError::Io {
+                path: "state.json".into(),
+                source: std::io::Error::other("disk full"),
+            });
+        }
+        self.inner.save(state)
+    }
+}
+
+#[test]
+fn a_save_that_fails_during_a_flood_wait_stops_the_run_and_keeps_what_was_sent() {
+    let mut a = account();
+    let mut plan = plan_of(&a, OPEN, &ContentFilter::all());
+    plan.entries.truncate(1);
+    a.script.push_back(TransferError::FloodWait { seconds: 5 });
+    // With the key saved already, the first save is the one before the wait.
+    let mut store = FailsOnce::default();
+    store.inner.state.send_key = Some(1);
+
+    let error = run(
+        &job(&plan),
+        &mut a,
+        &mut store,
+        &mut RecordingSleeper::default(),
+        &Control::new(),
+        &mut |_| {},
+    )
+    .expect_err("the save failed");
+    assert!(matches!(error, RunError::Store(_)), "{error:?}");
+    assert_eq!(a.sent.len(), 1, "sent after the wait");
+    assert!(store.inner.state.done.contains(&(OPEN, 1)), "record lost");
+}

@@ -99,10 +99,10 @@ struct CopyArgs {
     #[arg(long)]
     demo: bool,
     /// Source chat id.
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     from: ChatId,
     /// Destination chat id.
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     to: ChatId,
     /// Content type to move (repeat the flag); all types when absent. One of: `text`, `photo`, `video`,
     /// `document`, `voice_note`, `audio`, `sticker_gif`, `link`, `poll_or_location`, `other`.

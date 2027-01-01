@@ -173,6 +173,39 @@ fn one_login_with_2fa_then_chats_with_counts_per_type() {
     );
 }
 
+/// An app that is not the demo one (it minds the session file), over the fake account.
+fn keeping_app(paths: AppPaths) -> App {
+    App::with_factory(paths, crate::session::demo_factory(), false, Duration::ZERO)
+}
+
+fn write(file: &std::path::Path, content: &str) {
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    std::fs::write(file, content).expect("write");
+}
+
+#[test]
+fn an_unreadable_config_at_start_keeps_the_saved_session() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    write(&paths.config_file(), "stay_logged_in: [not a bool");
+    write(&paths.session_file(), "session");
+    let _app = keeping_app(paths.clone());
+    assert!(paths.session_file().exists());
+}
+
+#[test]
+fn a_logout_that_cannot_remove_the_session_file_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::under(dir.path());
+    let app = keeping_app(paths.clone());
+    // A folder where the file should be: removing it as a file fails.
+    std::fs::create_dir_all(paths.session_file()).expect("folder");
+    assert_eq!(
+        app.logout().expect_err("not removed").code,
+        ErrorCode::Files
+    );
+}
+
 #[test]
 fn the_preview_shows_counts_the_selection_and_the_mode() {
     let dir = tempfile::tempdir().expect("tempdir");

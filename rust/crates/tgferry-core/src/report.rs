@@ -271,7 +271,9 @@ fn unit_line(entry: &PlanEntry) -> String {
     );
     if entry.is_album() {
         let ids: Vec<String> = entry.items.iter().map(|m| m.id.to_string()).collect();
-        let caption = if first.caption.is_some() { "yes" } else { "no" };
+        // Telegram puts an album's caption on any one item, not always the first.
+        let captioned = entry.items.iter().any(|m| m.caption.is_some());
+        let caption = if captioned { "yes" } else { "no" };
         line = format!(
             "{line} album of {} [{}] caption: {caption}",
             entry.items.len(),
@@ -413,5 +415,16 @@ mod tests {
             "11 photo 200 bytes album of 2 [11, 12] caption: yes"
         );
         assert!(!lines.join("\n").contains("secret words"));
+    }
+
+    #[test]
+    fn an_album_captioned_on_a_later_item_says_it_has_a_caption() {
+        let (mut plan, _) = fake_run();
+        let album = &mut plan.entries[1].items;
+        album[1].caption = album[0].caption.take();
+        assert_eq!(
+            list_lines(&plan)[1],
+            "11 photo 200 bytes album of 2 [11, 12] caption: yes"
+        );
     }
 }

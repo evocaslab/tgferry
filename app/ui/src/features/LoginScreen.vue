@@ -77,7 +77,14 @@ async function refresh(): Promise<void> {
 
 const saveStay = (): Promise<void> =>
   run(async () => {
-    stay.value = (await saveSettings(stay.value)).stay_logged_in;
+    // v-model has flipped the box already: a save that fails puts it back.
+    const wanted = stay.value;
+    try {
+      stay.value = (await saveSettings(wanted)).stay_logged_in;
+    } catch (e) {
+      stay.value = !wanted;
+      throw e;
+    }
   });
 
 // Save shows a spinner (aria-busy) while its call is out and ignores a second click or Enter until the answer is in.
@@ -96,11 +103,20 @@ async function save(): Promise<void> {
   }
 }
 
-const sendPhone = (): Promise<void> =>
-  run(async () => {
-    clearSecrets();
-    await loginPhone(phone.value);
-  });
+// A second click or Enter while the code is being asked for would make Telegram send two codes.
+const sendingPhone = ref(false);
+async function sendPhone(): Promise<void> {
+  if (sendingPhone.value) return;
+  sendingPhone.value = true;
+  try {
+    await run(async () => {
+      clearSecrets();
+      await loginPhone(phone.value);
+    });
+  } finally {
+    sendingPhone.value = false;
+  }
+}
 /** Send the code; the field is emptied after every try, so a retry starts from a clean field. */
 const sendCode = (): Promise<void> =>
   run(async () => {
@@ -179,7 +195,7 @@ onMounted(refresh);
       <form v-if="state === 'logged_out'" @submit.prevent="sendPhone">
         <label for="phone">{{ t("login.phone") }}</label>
         <input id="phone" v-model="phone" type="tel" autocomplete="off" />
-        <button class="primary" type="submit" :disabled="!phone">{{ t("login.phone.send") }}</button>
+        <button class="primary" type="submit" :disabled="!phone" :aria-busy="sendingPhone">{{ t("login.phone.send") }}</button>
       </form>
       <form v-else-if="state === 'password_needed'" key="password-step" @submit.prevent="sendPassword">
         <label for="login-password">{{ t("login.password") }}</label>

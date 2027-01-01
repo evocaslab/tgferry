@@ -557,6 +557,13 @@ impl ActivityLog {
             detail: note.detail,
             code: note.code,
         };
+        // One transfer exists at a time: what a newer operation says of it ends an older wait (it went on, was
+        // paused or was given up).
+        if event.kind == ActivityKind::Transfer {
+            self.open.retain(|&other, e| {
+                other == op || e.kind != ActivityKind::Transfer || e.phase != ActivityPhase::Retry
+            });
+        }
         match event.phase {
             ActivityPhase::Start | ActivityPhase::Progress | ActivityPhase::Retry => {
                 self.open.insert(op, event.clone());

@@ -565,11 +565,9 @@ impl App {
         } else {
             session::real_factory()
         };
-        let mut app = Self::with_factory(paths, factory, demo, item_delay);
-        if !demo && let Some(inner) = Arc::get_mut(&mut app.inner) {
-            inner.pace = Some(Intervals::default());
-        }
-        app
+        // Set before the app starts: a restored wait takes a clone of it.
+        let pace = (!demo).then(Intervals::default);
+        Self::build(paths, factory, demo, item_delay, pace)
     }
 
     /// Where system notifications go (title, text): a resume and a finished transfer. Set once, by the shell.
@@ -598,13 +596,24 @@ impl App {
         demo: bool,
         item_delay: Duration,
     ) -> Self {
+        Self::build(paths, factory, demo, item_delay, None)
+    }
+
+    /// The one constructor: it ends by restoring a waiting transfer, so everything is set before that.
+    fn build(
+        paths: AppPaths,
+        factory: Factory,
+        demo: bool,
+        item_delay: Duration,
+        pace: Option<Intervals>,
+    ) -> Self {
         let waits = WaitLog::load(WaitLog::file(&paths, demo));
         let app = Self {
             inner: Arc::new(Inner {
                 paths,
                 demo,
                 item_delay,
-                pace: None,
+                pace,
                 notifier: OnceLock::new(),
                 factory,
                 session: Mutex::new(None),
