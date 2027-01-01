@@ -13,7 +13,7 @@
 #   dist/tgferry-<version>-<os>-<arch>.zip      Windows (tgferry.exe inside)
 #   each with a .sha256 file next to it.
 # <version> is `version` in rust/Cargo.toml; app/src-tauri/Cargo.toml must match.
-# Unsigned: Windows SmartScreen warns on the first start (README "Portable download"). Windows needs the WebView2
+# Unsigned: Windows SmartScreen warns on the first start (README "Install"). Windows needs the WebView2
 # runtime (part of Windows 11 and of current Windows 10 updates).
 # Linux + macOS (bash 3.2); on Windows run it from Git Bash.
 set -euo pipefail

@@ -29,9 +29,9 @@ repos:
     -   id: needs-current
         name: needs.yaml is valid and its generated blocks are current
         language: python
-        additional_dependencies: ["evocaslab-needs==0.1.2"]
+        additional_dependencies: ["evocaslab-needs==0.2.0"]
         entry: bash -c 'needs lint && needs render --check'
-        files: '^(needs\.yaml|README\.md|rust/rust-toolchain\.toml)$'
+        files: '^(needs\.yaml|README\.md|docs/needs\.md|rust/rust-toolchain\.toml)$'
         pass_filenames: false
     -   id: cargo-fmt
         name: cargo fmt --check

@@ -10,7 +10,7 @@ cargo install evocaslab-tgferry-cli --features mtproto --locked
 It installs the `tgferry-cli` command. Without `--features mtproto` only `--demo` (a fake account, no network) works.
 
 Before the first real run read
-["First real run"](https://github.com/evocaslab/tgferry#first-real-run-the-account-owner-command-line-linux-or-windows).
+["First real run"](https://github.com/evocaslab/tgferry/blob/main/docs/command-line.md#first-real-run).
 The desktop app is not a crate: take it from the
 [releases](https://github.com/evocaslab/tgferry/releases).
 
